@@ -6,6 +6,8 @@ const schema = z.object({
   MIGRATION_DATABASE_URL: opt,
   REDIS_URL: z.string().default("redis://localhost:6379"),
   APP_URL: z.string().url().default("http://localhost:3000"),
+  /** Only for a host whose proxy rewrites Origin, such as GitHub Codespaces. Comma separated. */
+  PROXY_ORIGINS: opt,
   ENCRYPTION_KEY: z.string().refine((v) => Buffer.from(v, "base64").length === 32, "must be 32 bytes, base64 encoded (openssl rand -base64 32)"),
   ANTHROPIC_API_KEY: opt,
   ANTHROPIC_MODEL: z.string().default("claude-opus-5-6"),

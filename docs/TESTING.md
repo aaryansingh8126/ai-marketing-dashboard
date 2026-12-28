@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | `tests/unit.test.ts` | 23 | Formulas, date ranges, budget, creative and automation rules, link safety, encryption, CSV safety |
 | `tests/integration.test.ts` | 25 | Imports, Shopify reconciliation, separation of organizations, approvals, guardrails, publishing, AI flow, reports |
-| `tests/http.test.ts` | 14 | The production build and the worker: every route's role, foreign origins, sign-in limits, OAuth for all four platforms, approval before sending, downloads |
+| `tests/http.test.ts` | 15 | The production build and the worker: every route's role, foreign origins, sign-in limits, OAuth for all four platforms, approval before sending, downloads |
 
 Platforms are replaced by local stand-ins in `tests/mock-platforms.ts`. They record every write, so tests check exactly what would be sent. **No test calls a real ad account, store or AI model.**
 

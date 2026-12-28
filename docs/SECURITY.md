@@ -6,7 +6,7 @@
 
 **Sign-in.** Passwords are hashed with scrypt. Sessions are random, stored hashed, HttpOnly and SameSite=Lax, and Secure on https. Signing out ends the session on the server. Sign-in is limited to 10 wrong attempts per email and 50 attempts per address in 15 minutes. There is no password reset by email and no two-factor sign-in yet.
 
-**Requests.** Every write needs a matching `Origin`. Every route has a minimum role and a strict input schema. OAuth uses a one-time state tied to the user, and Shopify callbacks are checked with their signature.
+**Requests.** Every write needs a matching `Origin`. `PROXY_ORIGINS` accepts another one only when the browser also marks the request as same-origin; leave it empty outside Codespaces. Every route has a minimum role and a strict input schema. OAuth uses a one-time state tied to the user, and Shopify callbacks are checked with their signature.
 
 **Links and files.** Before the server opens a landing page or image address, it refuses private, local and cloud-metadata addresses, also after redirects. CSV exports neutralise cells that a spreadsheet would run as a formula.
 

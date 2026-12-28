@@ -30,7 +30,7 @@ describe.skipIf(!DB)("HTTP API, OAuth and worker", () => {
     if (!existsSync(".next/standalone/server.js")) throw new Error("Run npm run build first");
     db = new pg.Pool({ connectionString: DB }); await db.query("drop schema public cascade; create schema public"); await migrate(DB!);
     const r = new IORedis(REDIS); await r.flushdb(); await r.quit(); mock = await startMock(); const u = mock.url;
-    const env = { ...process.env, NODE_ENV: "production", PORT: String(PORT), HOSTNAME: "127.0.0.1", DATABASE_URL: DB, REDIS_URL: REDIS, APP_URL: APP, ENCRYPTION_KEY: Buffer.alloc(32, 9).toString("base64"), META_APP_ID: "m", META_APP_SECRET: "m", GOOGLE_CLIENT_ID: "g", GOOGLE_CLIENT_SECRET: "g", GOOGLE_ADS_DEVELOPER_TOKEN: "d", SHOPIFY_API_KEY: "s", SHOPIFY_API_SECRET: SECRET, META_GRAPH_URL: u + "/meta", GOOGLE_ADS_URL: u + "/google", GOOGLE_TOKEN_URL: u + "/google/token", GA4_DATA_URL: u + "/ga4", GA4_ADMIN_URL: u + "/ga4", SHOPIFY_URL_OVERRIDE: u + "/shopify", ANTHROPIC_API_KEY: "" } as NodeJS.ProcessEnv;
+    const env = { ...process.env, NODE_ENV: "production", PORT: String(PORT), HOSTNAME: "127.0.0.1", DATABASE_URL: DB, REDIS_URL: REDIS, APP_URL: APP, PROXY_ORIGINS: "https://proxy.example", ENCRYPTION_KEY: Buffer.alloc(32, 9).toString("base64"), META_APP_ID: "m", META_APP_SECRET: "m", GOOGLE_CLIENT_ID: "g", GOOGLE_CLIENT_SECRET: "g", GOOGLE_ADS_DEVELOPER_TOKEN: "d", SHOPIFY_API_KEY: "s", SHOPIFY_API_SECRET: SECRET, META_GRAPH_URL: u + "/meta", GOOGLE_ADS_URL: u + "/google", GOOGLE_TOKEN_URL: u + "/google/token", GA4_DATA_URL: u + "/ga4", GA4_ADMIN_URL: u + "/ga4", SHOPIFY_URL_OVERRIDE: u + "/shopify", ANTHROPIC_API_KEY: "" } as NodeJS.ProcessEnv;
     for (const args of [[".next/standalone/server.js"], ["--import", "tsx", "worker/index.ts"]]) { const p = spawn(process.execPath, args, { env }); p.stdout!.on("data", (d) => out.push(String(d))); p.stderr!.on("data", (d) => out.push(String(d))); procs.push(p); }
     await until(async () => (await fetch(APP + "/api/health")).ok);
   });
@@ -45,6 +45,11 @@ describe.skipIf(!DB)("HTTP API, OAuth and worker", () => {
     await stranger.go("POST", "auth/signup", { ...b, organization: "Other", email: "s@x.co" });
     brand = (await owner.go("POST", "brands", { name: "B", website: "brand.in", currency: "INR", timezone: "Asia/Kolkata" })).json.id; other = (await stranger.go("POST", "brands", { name: "S", website: null, currency: "INR", timezone: "Asia/Kolkata" })).json.id;
     expect(brand).toBeTruthy(); expect((await db.query("select set_config('app.system','on',false)")).rowCount).toBe(1);
+  });
+  it("accepts a proxy's origin only when the browser says the request is same-origin", async () => {
+    const go = (h: Record<string, string>) => fetch(APP + "/api/v1/auth/login", { method: "POST", headers: { "content-type": "application/json", ...h }, body: JSON.stringify({ email: "s@x.co", password: "long-password-1" }) }).then((r) => r.status), o = "https://proxy.example";
+    expect(await go({ origin: o, "sec-fetch-site": "same-origin" })).toBe(200); expect(await go({ origin: o, "sec-fetch-site": "cross-site" })).toBe(403); expect(await go({ origin: o })).toBe(403);
+    expect(await go({ origin: "https://evil.example", "sec-fetch-site": "same-origin" })).toBe(403);
   });
   it("invites work once and give exactly the invited role", async () => {
     for (const [u, role] of [[viewer, "viewer"], [analyst, "analyst"]] as const) {

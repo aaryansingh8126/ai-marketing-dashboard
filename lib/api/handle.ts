@@ -12,13 +12,19 @@ const json = (v: unknown, status = 200, h = {}) => Response.json(v, { status, he
 async function limited(key: string, [max, secs]: [number, number]) {
   const k = `rl:${key}`, r = await redis().multi().incr(k).expire(k, secs, "NX").exec(); return Number(r?.[0]?.[1]) > max;
 }
+/** A rewritten Origin proves nothing alone, so the browser itself must also say the request came from this site. */
+function sameOrigin(req: Request) {
+  const o = req.headers.get("origin"); if (!o) return false;
+  return o === new URL(env().APP_URL).origin || (!!env().PROXY_ORIGINS?.split(",").includes(o) && req.headers.get("sec-fetch-site") === "same-origin");
+}
+
 export async function handle(req: Request, path: string[]): Promise<Response> {
   let params: Record<string, string> = {};
   const route = ROUTES.find((r) => { const p = r.p.split("/"); if (r.m !== req.method || p.length !== path.length) return false; const o: Record<string, string> = {}; const ok = p.every((x, i) => (x[0] === ":" ? ((o[x.slice(1)] = path[i]), true) : x === path[i])); if (ok) params = o; return ok; });
   try {
     if (!route) throw new AppError("Not found", 404);
     // Cookie auth: reject cross-site writes in addition to SameSite=Lax.
-    if (req.method !== "GET") { const o = req.headers.get("origin"); if (!o || o !== new URL(env().APP_URL).origin) throw new AppError("Request blocked: wrong origin", 403); }
+    if (req.method !== "GET") { if (!sameOrigin(req)) throw new AppError("Request blocked: wrong origin", 403); }
     for (const [k, v] of Object.entries(params)) if ((k === "id" || k === "creativeId") && !/^[0-9a-f-]{36}$/i.test(v)) throw new AppError("Not found", 404);
     const s = await getSession(), ip = req.headers.get("x-forwarded-for")?.split(",").pop()?.trim() ?? "local";
     if (route.role !== "public") { if (!s) throw new AppError("Sign in to continue.", 401); if (!can(s, route.role)) throw new AppError(`This needs the ${route.role} role or higher.`, 403); }
