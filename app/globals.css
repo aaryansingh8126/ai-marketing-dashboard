@@ -1,0 +1,30 @@
+@import "tailwindcss";
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --color-page: #f9f9f9; --color-surface: #ffffff; --color-ink: #191919; --color-sub: #666666; --color-line: #e7e7e7;
+  --color-brand: #1f6fcb; --color-brand-soft: #eaf2fc; --color-good: #006c10; --color-good-soft: #e8f5ea;
+  --color-warn: #7a5200; --color-warn-soft: #fdf3dc; --color-serious: #a13d0b; --color-serious-soft: #fdeee5; --color-bad: #b3261e; --color-bad-soft: #fcebea;
+}
+@layer base {
+  * { border-color: var(--color-line); }
+  body { background: var(--color-page); color: var(--color-ink); font-size: 14px; -webkit-font-smoothing: antialiased; }
+  button, summary, select, [role="button"] { cursor: pointer; }
+  button:disabled { cursor: not-allowed; opacity: .55; }
+  :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+  dialog { margin: auto; }
+  dialog::backdrop { background: rgb(0 0 0 / .35); }
+  table { font-variant-numeric: tabular-nums; }
+}
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-[13px] font-medium transition-colors; }
+  .btn-primary { @apply border-brand bg-brand text-white hover:bg-[#195ba8]; }
+  .btn-secondary { @apply bg-surface text-ink hover:bg-page; }
+  .btn-danger { @apply border-bad bg-bad text-white hover:bg-[#8f1e18]; }
+  .btn-ghost { @apply border-transparent text-sub hover:bg-page hover:text-ink; }
+  .field { @apply w-full rounded-lg border bg-surface px-3 py-2 text-[14px] outline-none focus:border-brand; }
+  .label { @apply mb-1 block text-[13px] font-medium; }
+  .hint { @apply mt-1 text-xs text-sub; }
+  .th { @apply whitespace-nowrap border-b px-3 py-2 text-left text-xs font-medium text-sub; }
+  .td { @apply border-b px-3 py-2.5 align-top; }
+}
+@media (max-width: 640px) { .field { font-size: 16px; } }

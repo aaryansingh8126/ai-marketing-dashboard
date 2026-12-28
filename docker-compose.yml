@@ -1,0 +1,55 @@
+x-app-env: &app-env
+  DATABASE_URL: postgres://amcc:${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}@postgres:5432/amcc
+  MIGRATION_DATABASE_URL: ""
+  REDIS_URL: redis://redis:6379
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+    volumes: ["pgdata:/var/lib/postgresql/data", "./docker/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro"]
+    healthcheck: { test: ["CMD-SHELL", "psql -h 127.0.0.1 -U postgres -d amcc -c 'select 1'"], interval: 5s, timeout: 5s, retries: 20 }
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: ["redisdata:/data"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 3s, retries: 20 }
+
+  migrate:
+    build: { context: ., target: worker }
+    command: ["node", "--import", "tsx", "scripts/migrate.ts"]
+    healthcheck: { disable: true }
+    env_file: .env
+    environment: *app-env
+    depends_on: { postgres: { condition: service_healthy } }
+
+  web:
+    build: { context: ., target: web }
+    restart: unless-stopped
+    env_file: .env
+    environment: *app-env
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
+
+  worker:
+    build: { context: ., target: worker }
+    restart: unless-stopped
+    env_file: .env
+    environment: *app-env
+    depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
+
+  # One compressed dump a day in ./backups. Old dumps are kept: decide yourself how long, and copy them to another machine.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: { PGPASSWORD: "${POSTGRES_PASSWORD}" }
+    volumes: ["./backups:/backups"]
+    command: ["sh", "-c", "while true; do pg_dump -h postgres -U postgres -Fc -f /backups/amcc-$$(date +%F).dump amcc && echo backup saved || echo BACKUP FAILED; sleep 86400; done"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+volumes: { pgdata: {}, redisdata: {} }

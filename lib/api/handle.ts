@@ -1,0 +1,36 @@
+import { ZodError } from "zod";
+import { withOrg } from "../db";
+import { getSession } from "../auth";
+import { can } from "../auth";
+import { AppError } from "../errors";
+import { env } from "../env";
+import { redis } from "../jobs";
+import { PlatformError } from "../connectors/http";
+import { ROUTES, type C } from "./routes";
+
+const json = (v: unknown, status = 200, h = {}) => Response.json(v, { status, headers: { "Cache-Control": "no-store", ...h } });
+async function limited(key: string, [max, secs]: [number, number]) {
+  const k = `rl:${key}`, r = await redis().multi().incr(k).expire(k, secs, "NX").exec(); return Number(r?.[0]?.[1]) > max;
+}
+export async function handle(req: Request, path: string[]): Promise<Response> {
+  let params: Record<string, string> = {};
+  const route = ROUTES.find((r) => { const p = r.p.split("/"); if (r.m !== req.method || p.length !== path.length) return false; const o: Record<string, string> = {}; const ok = p.every((x, i) => (x[0] === ":" ? ((o[x.slice(1)] = path[i]), true) : x === path[i])); if (ok) params = o; return ok; });
+  try {
+    if (!route) throw new AppError("Not found", 404);
+    // Cookie auth: reject cross-site writes in addition to SameSite=Lax.
+    if (req.method !== "GET") { const o = req.headers.get("origin"); if (!o || o !== new URL(env().APP_URL).origin) throw new AppError("Request blocked: wrong origin", 403); }
+    for (const [k, v] of Object.entries(params)) if ((k === "id" || k === "creativeId") && !/^[0-9a-f-]{36}$/i.test(v)) throw new AppError("Not found", 404);
+    const s = await getSession(), ip = req.headers.get("x-forwarded-for")?.split(",").pop()?.trim() ?? "local";
+    if (route.role !== "public") { if (!s) throw new AppError("Sign in to continue.", 401); if (!can(s, route.role)) throw new AppError(`This needs the ${route.role} role or higher.`, 403); }
+    let body: any; if (req.method !== "GET" && req.method !== "DELETE") { const text = await req.text(); if (text.length > 21_000_000) throw new AppError("The file is over 20 MB.", 413); try { body = text ? JSON.parse(text) : {}; } catch { throw new AppError("Invalid JSON"); } if (route.body) body = route.body.parse(body); }
+    // Sign-in attempts are also limited per email, so changing IP address does not help. The address limit is five times higher, because an office shares one.
+    if (route.limit) for (const [k, max] of (route.role === "public" ? [[ip, route.limit[0] * 5], ...(body?.email ? [[body.email, route.limit[0]]] : [])] : [[s!.orgId, route.limit[0]]]) as [string, number][]) if (await limited(`${route.p}:${k}`, [max, route.limit[1]])) return json({ error: "Too many requests. Try again later." }, 429, { "Retry-After": String(route.limit[1]) });
+    const c: C = { s: s!, body, params, query: new URL(req.url).searchParams, ip, actor: s ? { userId: s.userId, name: s.email, role: s.role, isDemo: s.isDemo } : (null as any), q: (fn) => withOrg(s!.orgId, fn) };
+    const out = await route.h(c); if (route.p === "auth/login") await redis().del(`rl:auth/login:${body.email}`); return out instanceof Response ? out : json(out ?? { ok: true });
+  } catch (e) {
+    if (e instanceof ZodError) return json({ error: e.issues.map((i) => `${i.path.join(".") ? i.path.join(".") + ": " : ""}${i.message}`).join("; ") }, 422);
+    if (e instanceof AppError) return json({ error: e.message, detail: e.detail }, e.status);
+    if (e instanceof PlatformError) return json({ error: e.message }, 502);
+    const id = crypto.randomUUID().slice(0, 8); console.error(JSON.stringify({ level: "error", id, path: route?.p, error: (e as Error).stack })); return json({ error: `Something went wrong (reference ${id}).` }, 500);
+  }
+}

@@ -1,0 +1,29 @@
+# Security
+
+**Separate organizations.** The organization comes from the session, never from the request. PostgreSQL row level security is forced on every table with `org_id`, so a query that forgets a filter still returns nothing from another organization.
+
+**Platform tokens.** Encrypted with AES-256-GCM using `ENCRYPTION_KEY`, decrypted only on the server for a call, and never included in an API answer or page. Slack webhook addresses are treated the same way.
+
+**Sign-in.** Passwords are hashed with scrypt. Sessions are random, stored hashed, HttpOnly and SameSite=Lax, and Secure on https. Signing out ends the session on the server. Sign-in is limited to 10 wrong attempts per email and 50 attempts per address in 15 minutes. There is no password reset by email and no two-factor sign-in yet.
+
+**Requests.** Every write needs a matching `Origin`. Every route has a minimum role and a strict input schema. OAuth uses a one-time state tied to the user, and Shopify callbacks are checked with their signature.
+
+**Links and files.** Before the server opens a landing page or image address, it refuses private, local and cloud-metadata addresses, also after redirects. CSV exports neutralise cells that a spreadsheet would run as a formula.
+
+**AI.** The assistant has read-only tools limited to the current brand. It has no tool that can change anything. Store text, reviews and ad copy are passed as data, and its answers are shown as text, never as HTML. Customer names, emails, phone numbers and addresses are not stored by this app and so are not sent to the AI.
+
+**Ad accounts.** New brands are Read-only. See "Changing a live ad account" in [ARCHITECTURE.md](ARCHITECTURE.md). The demo cannot send anything.
+
+**Activity log.** Approvals, changes, settings and connections are recorded. The database refuses edits and deletions of the log.
+
+## Known items
+
+- `npm audit` reports `unzipper` and `uuid` inside `exceljs`. They matter when opening Excel files; this app only writes them. Check again when `exceljs` is updated.
+- Pages allow inline scripts, which Next.js needs without a per-request nonce.
+- Have an outside security test done before you sell this to other companies.
+
+## If a key leaks
+
+- `ENCRYPTION_KEY`: revoke the app's access at each platform, set a new key, and reconnect every account.
+- A platform app secret: replace it at the platform, then in `.env`, then restart.
+- A person's account: remove them under Settings, Team.
