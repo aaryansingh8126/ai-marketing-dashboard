@@ -1,0 +1,10 @@
+# Added by scripts/setup-server.sh for a public server: https with an automatic certificate.
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: ["caddy", "reverse-proxy", "--from", "${SITE_DOMAIN:?set SITE_DOMAIN in .env}", "--to", "web:3000"]
+    ports: ["80:80", "443:443"]
+    volumes: ["caddydata:/data"]
+    depends_on: [web]
+volumes: { caddydata: {} }

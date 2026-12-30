@@ -1,6 +1,21 @@
 # Deployment guide
 
-## Docker on one server
+## Permanent address in one command
+
+You need a Linux server with Docker (4 GB of memory is a sensible start) and a domain whose DNS A record points to it, with ports 80 and 443 open. On the server:
+
+```bash
+git clone https://github.com/aaryansingh8126/ai-marketing-dashboard.git
+```
+
+```bash
+bash ai-marketing-dashboard/scripts/setup-server.sh app.example.com
+```
+
+It creates the keys, starts everything and gets the https certificate by itself. Run it again after `git pull` to update. **Create your own account straight away:** anyone who knows the address can also sign up, for a separate organization of their own.
+
+
+## Docker with your own https proxy
 
 1. Copy `.env.example` to `.env`. Set `APP_URL` to your https address, and set `ENCRYPTION_KEY`, `POSTGRES_PASSWORD` and `APP_DB_PASSWORD`.
 2. Start everything. Migrations run first, on their own.

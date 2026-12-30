@@ -15,6 +15,10 @@ To add your own images and videos, sign in, open **Creative → Uploads** and dr
 
 To start it again later, open it from https://github.com/codespaces. If you lose the sign-in, run `bash .devcontainer/start.sh`.
 
+## Permanent address
+
+With a small Linux server and a domain, one command installs everything with https: see [Deployment](DEPLOYMENT_GUIDE.md).
+
 ## Start it with Docker
 
 You need Docker with Compose. Copy `.env.example` to `.env`, fill the "Required" part, then run:
