@@ -71,7 +71,7 @@ Owner "You" means only the account holder can do it. "Developer" means it is cod
 
 | ID | Module | Description | Depends on | Priority | Owner | Accepted when | Test status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| G-20 | 2 | Shopify app and customer data approval | Shopify | High | You | Keys are in `.env` | |
+| G-20 | 2 | Shopify app with customer data access | None | High | You | Keys are in `.env` | |
 | G-21 | 2 | Meta app, app review, business verification | Meta | High | You | `ads_management` is approved | |
 | G-22 | 2 | Google Cloud project with Ads API access | Google | High | You | Explorer access or higher | |
 | G-23 | 21 | Anthropic API key | Anthropic | High | You | Key is in `.env` | |
