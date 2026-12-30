@@ -1,12 +1,12 @@
 # Testing report
 
-Last full run: 30 December 2026, 96 of 96 passed.
+Last full run: 30 December 2026, 99 of 99 passed.
 
 | Suite | Tests | Covers |
 | --- | --- | --- |
-| `tests/unit.test.ts` | 27 | Two-factor codes against the published examples, formulas, date ranges, budget, creative and automation rules, link safety, encryption, CSV safety |
-| `tests/integration.test.ts` | 44 | Search Console, product interest, scheduled files, uploads, privacy requests, imports, Shopify reconciliation, separation of organizations, approvals, guardrails, publishing, AI flow, reports, store, checkout, offers, scenarios, full audit, workflows, page check, Excel files, brand templates, banned claims |
-| `tests/http.test.ts` | 25 | The production build and the worker: password reset, two-factor sign-in, uploads, every route's role, foreign origins, sign-in limits, OAuth for all five platforms, approval before sending, downloads, records, creative approval, webhooks, plan editing |
+| `tests/unit.test.ts` | 28 | Two-factor codes against the published examples, formulas, date ranges, budget, creative and automation rules, link safety, encryption, CSV safety |
+| `tests/integration.test.ts` | 45 | Team files, Search Console, product interest, scheduled files, uploads, privacy requests, imports, Shopify reconciliation, separation of organizations, approvals, guardrails, publishing, AI flow, reports, store, checkout, offers, scenarios, full audit, workflows, page check, Excel files, brand templates, banned claims |
+| `tests/http.test.ts` | 26 | The production build and the worker: team files, password reset, two-factor sign-in, uploads, every route's role, foreign origins, sign-in limits, OAuth for all five platforms, approval before sending, downloads, records, creative approval, webhooks, plan editing |
 
 Platforms are replaced by local stand-ins in `tests/mock-platforms.ts`. They record every write, so tests check exactly what would be sent. **No test calls a real ad account, store or AI model.**
 

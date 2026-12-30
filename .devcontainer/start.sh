@@ -31,6 +31,7 @@ fi
 cat <<TXT
 
   Ready:     $url
+  Uploads:   $url/uploads
   Email:     demo@example.com
   Password:  $password
 

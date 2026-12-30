@@ -72,3 +72,6 @@ describe("two-factor codes", () => {
 
 import { fewCarts } from "../lib/engines/store";
 it("lists products with many views and few carts, only with enough views", () => { const r = (title: string, viewed: number, added: number) => ({ title, viewed, added, cart_rate: added / viewed }), x = fewCarts([r("Good", 1000, 150), r("Weak", 800, 20), r("Tiny", 20, 0)]); expect(x.rows.map((y) => y.title)).toEqual(["Weak"]); expect(fewCarts([])).toEqual({ avg: null, rows: [] }); });
+
+import { parseRange } from "../lib/creative-files";
+it("reads the part of a file that a video player asks for", () => { expect(parseRange(null, 100)).toBeNull(); expect(parseRange("bytes=0-", 100)).toEqual({ from: 0, to: 99 }); expect(parseRange("bytes=10-19", 100)).toEqual({ from: 10, to: 19 }); expect(parseRange("bytes=90-500", 100)).toEqual({ from: 90, to: 99 }); expect(parseRange("bytes=-5", 100)).toEqual({ from: 95, to: 99 }); expect(parseRange("bytes=100-", 100)).toBe("bad"); expect(parseRange("bytes=9-2", 100)).toBe("bad"); expect(parseRange("bytes=0-1,5-6", 100)).toBeNull(); });

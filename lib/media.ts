@@ -11,11 +11,12 @@ export function sniff(b: Buffer): { kind: "image" | "video"; ext: string } | nul
   if (b.subarray(4, 8).toString("latin1") === "ftyp" && !/^(avi|hei|mif|M4A)/.test(b.subarray(8, 12).toString("latin1"))) return { kind: "video", ext: b.subarray(8, 10).toString("latin1") === "qt" ? "mov" : "mp4" };
   return null;
 }
+export const checkSize = (kind: "image" | "video", n: number) => { if (n > (kind === "image" ? MAX_IMAGE : MAX_VIDEO)) throw new AppError(kind === "image" ? "The image is over 30 MB." : "The video is over 100 MB. Compress it, or upload it in Ads Manager and paste its ID.", 413); };
 /** Puts a file in the ad account's own library. Nothing is shown to anyone until a campaign that uses it is approved. */
 export async function uploadMedia(orgId: string, integrationId: string, b: Buffer, name: string, who: { userId: string; email: string; isDemo: boolean }) {
   if (who.isDemo) throw new AppError("Demo workspace: files are never sent to an ad platform.", 409);
   const t = sniff(b); if (!t) throw new AppError("Use a JPG or PNG image, or an MP4 or MOV video.", 422);
-  if (b.length > (t.kind === "image" ? MAX_IMAGE : MAX_VIDEO)) throw new AppError(t.kind === "image" ? "The image is over 30 MB." : "The video is over 100 MB. Compress it, or upload it in Ads Manager and paste its ID.", 413);
+  checkSize(t.kind, b.length);
   const mode = await withOrg(orgId, (q) => q.one("select b.mode,i.platform from integrations i join brands b on b.id=i.brand_id where i.id=$1 and i.method='oauth'", [integrationId])); if (!mode) throw new AppError("Ad account not found", 404);
   if (mode.platform !== "meta") throw new AppError("Files can only be uploaded to Meta ad accounts.", 409);
   if (mode.mode === "read_only") throw new AppError("This brand is in Analysis Only mode, so nothing in the ad account may change. Change it under Settings, Safety and approvals.", 409);

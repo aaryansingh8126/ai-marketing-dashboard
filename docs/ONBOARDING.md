@@ -5,9 +5,10 @@
 3. **Add product costs** on Products and profit. Profit appears when 90% of sales have a cost.
 4. **Set targets** in Settings: target ROAS, target CPA and the daily budget cap.
 5. **Fill brand memory.** Add claims the brand may not make. Copy is checked against them, and a campaign that uses one cannot launch.
-6. **Open Today**, then press Run Full Marketing Audit.
-7. **Invite your team** in Settings. Each role shows what it may do. Everyone should turn on two-factor sign-in under Settings, Your sign-in, and keep the recovery codes.
-8. **Later, allow changes.** In Settings, Safety, move from Analysis Only to Approval Required. Use Guardrailed Automation only after some weeks of approved changes.
+6. **Upload your images and videos** under Creative, Uploads. No ad account is needed for this.
+7. **Open Today**, then press Run Full Marketing Audit.
+8. **Invite your team** in Settings. Each role shows what it may do. Everyone should turn on two-factor sign-in under Settings, Your sign-in, and keep the recovery codes.
+9. **Later, allow changes.** In Settings, Safety, move from Analysis Only to Approval Required. Use Guardrailed Automation only after some weeks of approved changes.
 
 ## If a figure says "Not available"
 

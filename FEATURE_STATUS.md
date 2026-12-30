@@ -11,7 +11,7 @@
 | 3 | Cross-platform analytics | Testing | Platforms side by side, claims kept apart, unattributed sales labelled | Your data |
 | 4 | Campaign intelligence | Testing | Seven labels, possible waste, sorting, reasons | Your data |
 | 5 | Ad sets and audiences | Testing | Results by ad set, age, gender, region, device, placement where the platform reports it | Your data |
-| 6 | Creative intelligence | Testing | Library, 100-point score, lists, fatigue, patterns only with enough evidence | AI key for visual analysis |
+| 6 | Creative intelligence | Testing | Uploads for images and video, library with results, 100-point score, lists, fatigue, patterns only with enough evidence | AI key for visual analysis |
 | 7 | Production studio | Testing | Briefs through all stages, 60-creative matrix with a hypothesis each | AI key for ideas. The app writes briefs; it does not make finished images or video |
 | 8 | Copywriting | Testing | Library, length and claim checks, approval | AI key for writing |
 | 9 | Full funnel | Testing | Awareness, consideration and purchase stages | Your data |

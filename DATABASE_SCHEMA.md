@@ -1,6 +1,6 @@
 # Database schema
 
-PostgreSQL 16, 78 tables plus the migration list. Migrations are in `db/migrations` and only go forward. This file is written by `npm run docs:schema`; do not edit it by hand.
+PostgreSQL 16, 80 tables plus the migration list. Migrations are in `db/migrations` and only go forward. This file is written by `npm run docs:schema`; do not edit it by hand.
 
 ## Rules
 
@@ -114,7 +114,9 @@ erDiagram
 | `webhook_deliveries` | external_id*, org_id*, integration_id*, topic*, status, error, created_at | external_id | integrations, organizations |
 | `import_files` | id, org_id*, brand_id*, kind*, filename*, sha256*, bytes*, status*, rows, since, until, mapping, error, created_by, created_at | id | users, brands |
 | `import_sources` | id, org_id*, brand_id*, kind*, name*, url_enc*, host*, mapping, every_hours, last_run_at, last_success_at, last_status, last_error, created_by, created_at | id | brands, users, organizations |
-| `media_uploads` | id, org_id*, brand_id*, integration_id*, kind*, external_id*, url, name*, bytes*, created_by, created_at | id; integration_id, kind, external_id | brands, users, integrations, organizations |
+| `media_uploads` | id, org_id*, brand_id*, integration_id*, kind*, external_id*, url, name*, bytes*, created_by, created_at, file_id | id; integration_id, kind, external_id | brands, users, creative_files, integrations, organizations |
+| `creative_files` | id, org_id*, brand_id*, kind*, name*, mime*, bytes*, sha256*, created_by, created_at | brand_id, sha256; id | brands, users, organizations |
+| `creative_file_chunks` | org_id*, file_id*, n*, data* | file_id, n | creative_files, organizations |
 | `privacy_requests` | id, org_id*, brand_id*, external_id*, topic*, customer_hash*, held, status, due_on, done_at, created_at | brand_id, external_id; id | brands, organizations |
 | `raw_records` | org_id*, integration_id*, kind*, external_id*, payload*, fetched_at | integration_id, kind, external_id | integrations, organizations |
 

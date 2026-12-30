@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0: Uploads (December 2026)
+
+- New Uploads page under Creative: drop images and videos, watch, rename, download or delete them. It works before any ad account is connected
+- The campaign builder can use a file from Uploads. It is copied to the Meta ad library only at that moment, and only once
+- 2 GB per organization, set with `CREATIVE_STORAGE_GB`
+
 ## 0.3.0: Safer sign-in, more data (December 2026)
 
 **New**

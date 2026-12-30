@@ -350,6 +350,50 @@ Upload one image or video to the Meta ad account's library. Send the file itself
 
 Needs: the `campaigns` permission (Performance Marketer, Marketing Director, Organization Owner). Limit: 60 requests per 3600 seconds
 
+## POST /brands/:id/files
+
+Keep an image or video for the team. Send the file itself as the body, with its name in ?name=. Nothing is sent to an ad platform.
+
+Needs: the `create` permission (Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner). Limit: 200 requests per 3600 seconds
+
+## GET /brands/:id/files
+
+Images and videos uploaded by the team.
+
+Needs: the `read` permission (Viewer, Analyst, Finance Manager, Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner)
+
+## GET /files/:id/content
+
+The file itself. Supports Range, so a video can start anywhere.
+
+Needs: the `read` permission (Viewer, Analyst, Finance Manager, Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner)
+
+## PATCH /files/:id
+
+Rename a file.
+
+Needs: the `create` permission (Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner)
+
+| Field | Type | Required |
+| --- | --- | --- |
+| name | string | yes |
+
+## DELETE /files/:id
+
+Delete a file here. A copy already sent to an ad account stays there.
+
+Needs: the `create` permission (Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner)
+
+## POST /files/:id/send
+
+Copy a file to a Meta ad account's library, for use in an ad. Refused in Analysis Only mode.
+
+Needs: the `campaigns` permission (Performance Marketer, Marketing Director, Organization Owner). Limit: 60 requests per 3600 seconds
+
+| Field | Type | Required |
+| --- | --- | --- |
+| integrationId | uuid | yes |
+
 ## GET /integrations/:id/media
 
 Files uploaded from here to this ad account.

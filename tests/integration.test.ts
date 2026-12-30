@@ -27,6 +27,7 @@ import { runWorkflow } from "../lib/workflows";
 import { addSource, importFile, runSource } from "../lib/file-import";
 import { handlePrivacy } from "../lib/privacy";
 import { uploadMedia, videoStatus, sniff } from "../lib/media";
+import { fileResponse, saveFile, sendFile } from "../lib/creative-files";
 import { itemRows } from "../lib/metrics/queries";
 import { buildReport, reportPdf, reportSpan, reportXlsx } from "../lib/reports";
 
@@ -228,6 +229,15 @@ describe("access to more sources", () => {
     expect((await one("select count(*) n from raw_records where kind='order' and payload->>'customer' is not null")).n).toBe(0);
     await handlePrivacy("shop/redact", shop, "s1", {}); expect((await one("select count(*) n from orders where brand_id=$1", [B()])).n).toBeGreaterThan(0); // connected and working: installed again
     await one("update integrations set status='reauth_required' where id=$1 returning 1", [ints.shopify]); await handlePrivacy("shop/redact", shop, "s2", {}); expect((await one("select (select count(*) from orders where brand_id=$1)+(select count(*) from customers where brand_id=$1)+(select count(*) from integrations where id=$2) n", [B(), ints.shopify])).n).toBe(0); expect((await one("select count(*) n from daily_ad_metrics where brand_id=$1", [B()])).n).toBeGreaterThan(0);
+  });
+  it("team files: kept in pieces, reused in one ad account, hidden from others, limited in total", async () => {
+    who.userId = user; const vid = Buffer.concat([Buffer.alloc(4), Buffer.from("ftypisom"), Buffer.alloc(4_500_000, 7)]), f = await saveFile(org, B(), vid, "Launch film.mp4", who); expect(f).toMatchObject({ kind: "video", duplicate: false }); expect(await saveFile(org, B(), vid, "x.mp4", who)).toMatchObject({ id: f.id, duplicate: true });
+    expect((await one("select count(*) n from creative_file_chunks where file_id=$1", [f.id])).n).toBe(3); expect(Buffer.from(await (await fileResponse(org, f.id, null)).arrayBuffer()).equals(vid)).toBe(true);
+    const r = await fileResponse(org, f.id, "bytes=1999990-4000010"); expect(r.status).toBe(206); expect(Buffer.from(await r.arrayBuffer()).equals(vid.subarray(1999990, 4000011))).toBe(true); expect((await fileResponse(org, f.id, "bytes=99999999-")).status).toBe(416);
+    await expect(fileResponse(org2, f.id, null)).rejects.toThrow(/not found/); await expect(saveFile(org2, B(), PNG, "x.png", who)).rejects.toThrow(); await expect(saveFile(org, B(), Buffer.from("<svg>"), "x.png", who)).rejects.toThrow(/JPG or PNG/);
+    mock.log.length = 0; const a = await sendFile(org, f.id, ints.meta, who), b = await sendFile(org, f.id, ints.meta, who); expect(a.id).toBe("7701"); expect(b.id).toBe("7701"); expect(mock.log.filter((l) => l.path.endsWith("/advideos"))).toHaveLength(1); await expect(sendFile(org2, f.id, ints.meta, who)).rejects.toThrow(/not found/); await expect(sendFile(org, f.id, ints.meta, { ...who, isDemo: true })).rejects.toThrow(/Demo/);
+    const e = (await import("../lib/env")).env(), old = e.CREATIVE_STORAGE_GB; e.CREATIVE_STORAGE_GB = 0.0045; await expect(saveFile(org, B(), PNG, "p.png", who)).rejects.toThrow(/full/); e.CREATIVE_STORAGE_GB = old;
+    await one("delete from creative_files where id=$1 returning 1", [f.id]); expect((await one("select count(*) n from creative_file_chunks")).n).toBe(0);
   });
   it("scheduled and manual imports share one history", async () => { const f = Buffer.from("Date,Category,Amount\n2026-02-01,Tools,5"); await importFile(org, B(), "marketing_costs", f, { filename: "a.csv", who }); await expect(importFile(org, B(), "marketing_costs", f, { filename: "b.csv", who })).rejects.toThrow(/already imported/); });
 });

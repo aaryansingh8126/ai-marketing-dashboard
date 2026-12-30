@@ -26,6 +26,8 @@ const schema = z.object({
   SHOPIFY_API_VERSION: z.string().default("2026-10"),
   SHOPIFY_SCOPES: z.string().default("read_orders,read_products,read_customers,read_inventory"),
   SHOPIFY_URL_OVERRIDE: opt,
+  /** Images and videos kept per organization. They live in the database and in its backups. */
+  CREATIVE_STORAGE_GB: z.coerce.number().positive().default(2),
   SMTP_URL: opt, MAIL_FROM: opt,
 });
 type Env = z.infer<typeof schema>;

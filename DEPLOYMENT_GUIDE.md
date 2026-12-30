@@ -36,6 +36,8 @@ Restore into an empty database:
 docker compose exec -T postgres pg_restore -U postgres -d amcc --clean --if-exists < backups/amcc-2026-12-31.dump
 ```
 
+Uploaded images and videos are in the database, so every daily dump holds a full copy of them. Watch the disk, or lower `CREATIVE_STORAGE_GB`.
+
 Practise a restore before you depend on it.
 
 ## Growing

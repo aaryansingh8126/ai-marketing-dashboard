@@ -11,6 +11,8 @@ One place to see what is happening in your business today, why, and what to do n
 
 Choose **Create codespace** and wait until the terminal shows the address and sign-in (first start: several minutes). It runs on your own GitHub account, with demo data loaded. The address is private to you and works while the codespace is running. This is for testing, not for real customers; for that, see [Deployment](DEPLOYMENT_GUIDE.md).
 
+To add your own images and videos, sign in, open **Creative → Uploads** and drop them there.
+
 To start it again later, open it from https://github.com/codespaces. If you lose the sign-in, run `bash .devcontainer/start.sh`.
 
 ## Start it with Docker

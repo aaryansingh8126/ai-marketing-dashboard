@@ -9,6 +9,7 @@ import { credentials } from "../sync";
 import { enqueueSync, JOBS, saveReport, redis } from "../jobs";
 import { IMPORTS, template } from "../import";
 import { addSource, importFile, runSource } from "../file-import";
+import { fileResponse, saveFile, sendFile } from "../creative-files";
 import { MAX_VIDEO, uploadMedia, videoStatus } from "../media";
 import { deleteConnection } from "../connection-data";
 import { beginTwoFactor, changePassword, confirmTwoFactor, EMAIL_OK, finishChallenge, resetPassword, sendReset, startChallenge, stopTwoFactor } from "../account";
@@ -32,7 +33,7 @@ import { reportCsv, reportPdf, reportXlsx, toCsv, type Kind } from "../reports";
 import { deliver, sendMail } from "../notify";
 import { env } from "../env";
 
-export interface C { s: Session; body: any; params: Record<string, string>; query: URLSearchParams; actor: Actor; q: <T>(fn: (q: Q) => Promise<T>) => Promise<T>; ip: string }
+export interface C { s: Session; body: any; params: Record<string, string>; query: URLSearchParams; actor: Actor; q: <T>(fn: (q: Q) => Promise<T>) => Promise<T>; ip: string; /** The Range header, for playing video. */ range: string | null }
 export interface Route { m: string; p: string; role: Permission | "public"; doc: string; body?: z.ZodType; limit?: [number, number]; ai?: boolean; /** The body is a file of at most this many bytes, not JSON. */ raw?: number; h: (c: C) => Promise<unknown> }
 const uuid = z.string().uuid(), pw = z.string().min(10, "Use at least 10 characters").max(200), email = z.string().trim().toLowerCase().email();
 const R: Route[] = [];
@@ -160,6 +161,12 @@ route("DELETE", "import-sources/:id", "data", "Stop reading a file. Data already
 route("GET", "privacy-requests", "connect", "Requests from Shopify to see or erase a customer's data", (c) => c.q((q) => q("select r.id,r.topic,r.status,r.held,r.due_on::text,r.done_at,r.created_at,b.name brand from privacy_requests r join brands b on b.id=r.brand_id order by r.created_at desc limit 200")));
 route("POST", "privacy-requests/:id/done", "connect", "Mark a data request as answered. The copy of the customer number kept for it is deleted", (c) => c.q(async (q) => { const r = await q.one("update privacy_requests set status='done',done_at=now(),held=held-'customer' where id=$1 and status='open' returning id", [c.params.id]); if (!r) throw new AppError("Not found", 404); await log(q, c, "privacy.request_answered", "privacy_request", r.id); return { ok: true }; }));
 route("POST", "integrations/:id/media", "campaigns", "Upload one image or video to the Meta ad account's library. Send the file itself as the body, with its name in ?name=. Refused in Analysis Only mode", (c) => uploadMedia(c.s.orgId, c.params.id, c.body, c.query.get("name") ?? "", c.s), undefined, { limit: [60, 3600], raw: MAX_VIDEO });
+route("POST", "brands/:id/files", "create", "Keep an image or video for the team. Send the file itself as the body, with its name in ?name=. Nothing is sent to an ad platform", async (c) => { await c.q((q) => brandOf(q, c.params.id)); return saveFile(c.s.orgId, c.params.id, c.body, c.query.get("name") ?? "", c.s); }, undefined, { limit: [200, 3600], raw: MAX_VIDEO });
+route("GET", "brands/:id/files", "read", "Images and videos uploaded by the team", (c) => c.q(async (q) => { await brandOf(q, c.params.id); return q("select id,kind,name,bytes,created_at from creative_files where brand_id=$1 order by created_at desc limit 500", [c.params.id]); }));
+route("GET", "files/:id/content", "read", "The file itself. Supports Range, so a video can start anywhere", (c) => fileResponse(c.s.orgId, c.params.id, c.range));
+route("PATCH", "files/:id", "create", "Rename a file", (c) => c.q(async (q) => { const r = await q.one("update creative_files set name=$2 where id=$1 returning id,name", [c.params.id, c.body.name]); if (!r) throw new AppError("File not found", 404); return r; }), z.object({ name: z.string().trim().min(1).max(120) }));
+route("DELETE", "files/:id", "create", "Delete a file here. A copy already sent to an ad account stays there", (c) => c.q(async (q) => { const r = await q.one("delete from creative_files where id=$1 returning id,name", [c.params.id]); if (!r) throw new AppError("File not found", 404); await log(q, c, "file.deleted", "creative_file", r.id, { name: r.name }); return { ok: true }; }));
+route("POST", "files/:id/send", "campaigns", "Copy a file to a Meta ad account's library, for use in an ad. Refused in Analysis Only mode", (c) => sendFile(c.s.orgId, c.params.id, c.body.integrationId, c.s), z.object({ integrationId: uuid }), { limit: [60, 3600] });
 route("GET", "integrations/:id/media", "read", "Files uploaded from here to this ad account", (c) => c.q((q) => q("select kind,external_id id,url,name,bytes,created_at from media_uploads where integration_id=$1 order by created_at desc limit 60", [c.params.id])));
 route("GET", "integrations/:id/media/:video", "campaigns", "Whether Meta has finished preparing a video, and its thumbnail", (c) => videoStatus(c.s.orgId, c.params.id, c.params.video));
 

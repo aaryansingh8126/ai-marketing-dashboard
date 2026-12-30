@@ -31,6 +31,8 @@
 
 **Customer privacy.** The app stores a customer number and no name, email, phone or address. When Shopify asks to erase a customer, the link between that person and their orders is removed and stays removed after later imports. Order totals stay.
 
+**Team files.** Judged by content: only JPG, PNG, MP4 and MOV are kept. They are served only to signed-in members of the same organization, never through a public link.
+
 **Scheduled files.** Only public https addresses, up to 20 MB. The address may contain a private key, so it is encrypted and never shown again.
 
 **Requests.** Every write needs a matching `Origin`. `PROXY_ORIGINS` accepts another one only when the browser also marks the request as same-origin; leave it empty outside Codespaces. Every route needs a permission and a strict input schema. OAuth uses a one-time state tied to the user, and Shopify callbacks are checked with their signature.
