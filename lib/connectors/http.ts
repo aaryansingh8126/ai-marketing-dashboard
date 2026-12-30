@@ -2,7 +2,7 @@ export class PlatformError extends Error {
   constructor(message: string, public platform: string, public status: number, public reauth = false, public detail?: unknown) { super(message); }
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-export interface Call { platform: string; method?: string; headers?: Record<string, string>; body?: unknown; form?: Record<string, string>; idempotent?: boolean; parseError?: (body: any, status: number) => { message: string; reauth?: boolean; retry?: boolean; wait?: number } | null }
+export interface Call { platform: string; method?: string; headers?: Record<string, string>; body?: unknown; form?: Record<string, string>; multipart?: FormData; timeout?: number; idempotent?: boolean; parseError?: (body: any, status: number) => { message: string; reauth?: boolean; retry?: boolean; wait?: number } | null }
 
 /**
  * One JSON request with timeout, rate-limit handling and exponential backoff.
@@ -14,9 +14,9 @@ export async function call<T = any>(url: string, o: Call): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     let res: Response, text: string;
     try {
-      res = await fetch(url, { method: o.method ?? "GET", redirect: "error", signal: AbortSignal.timeout(60_000),
+      res = await fetch(url, { method: o.method ?? "GET", redirect: "error", signal: AbortSignal.timeout(o.timeout ?? 60_000),
         headers: { Accept: "application/json", ...(o.form ? { "Content-Type": "application/x-www-form-urlencoded" } : o.body !== undefined ? { "Content-Type": "application/json" } : {}), ...o.headers },
-        body: o.form ? new URLSearchParams(o.form).toString() : o.body !== undefined ? JSON.stringify(o.body) : undefined });
+        body: o.multipart ? o.multipart : o.form ? new URLSearchParams(o.form).toString() : o.body !== undefined ? JSON.stringify(o.body) : undefined });
       text = await res.text();
     } catch (e) {
       if (write || attempt >= 4) throw new PlatformError(`${o.platform} did not respond: ${(e as Error).message}`, o.platform, 0);

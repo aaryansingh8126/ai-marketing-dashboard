@@ -24,6 +24,10 @@ import { today } from "../lib/engines/today";
 import { applyTemplate, TEMPLATES } from "../lib/brand-templates";
 import { validateSpec } from "../lib/campaigns/validate";
 import { runWorkflow } from "../lib/workflows";
+import { addSource, importFile, runSource } from "../lib/file-import";
+import { handlePrivacy } from "../lib/privacy";
+import { uploadMedia, videoStatus, sniff } from "../lib/media";
+import { itemRows } from "../lib/metrics/queries";
 import { buildReport, reportPdf, reportSpan, reportXlsx } from "../lib/reports";
 
 let mock: Awaited<ReturnType<typeof startMock>>, org: string, org2: string, user: string, brand: Row, me: Actor;
@@ -31,7 +35,7 @@ const ints: Record<string, string> = {}, B = () => brand.id as string;
 const one = (sql: string, p: unknown[] = []) => withOrg(org, (q) => q.one(sql, p)) as Promise<Row>;
 beforeAll(async () => {
   mock = await startMock(); const u = mock.url;
-  Object.assign(process.env, { NODE_ENV: "test", DATABASE_URL: process.env.TEST_DATABASE_URL, ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"), META_GRAPH_URL: u + "/meta", GOOGLE_ADS_URL: u + "/google", GOOGLE_TOKEN_URL: u + "/google/token", GA4_DATA_URL: u + "/ga4", GA4_ADMIN_URL: u + "/ga4", SHOPIFY_URL_OVERRIDE: u + "/shopify", GOOGLE_CLIENT_ID: "x", GOOGLE_CLIENT_SECRET: "x", SHOPIFY_API_KEY: "x", SHOPIFY_API_SECRET: "x", ANTHROPIC_API_KEY: "test", ANTHROPIC_BASE_URL: u + "/claude", RETRY_BASE_MS: "5", URL_CHECK_MOCK: "1" });
+  Object.assign(process.env, { NODE_ENV: "test", DATABASE_URL: process.env.TEST_DATABASE_URL, ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"), META_GRAPH_URL: u + "/meta", GOOGLE_ADS_URL: u + "/google", GOOGLE_TOKEN_URL: u + "/google/token", GA4_DATA_URL: u + "/ga4", GA4_ADMIN_URL: u + "/ga4", SEARCH_CONSOLE_URL: u + "/gsc", SHOPIFY_URL_OVERRIDE: u + "/shopify", GOOGLE_CLIENT_ID: "x", GOOGLE_CLIENT_SECRET: "x", SHOPIFY_API_KEY: "x", SHOPIFY_API_SECRET: "x", ANTHROPIC_API_KEY: "test", ANTHROPIC_BASE_URL: u + "/claude", RETRY_BASE_MS: "5", URL_CHECK_MOCK: "1" });
   const c = pool(); await c.query("drop schema public cascade; create schema public"); await migrate(process.env.TEST_DATABASE_URL!);
   [org, org2, user] = await withSystem(async (q) => { const o = await q("insert into organizations(name,plan) values('A','growth'),('B','growth') returning id"), x = (await q.one("insert into users(email,name,password_hash) values('a@b.co','A','x') returning id"))!; await q("insert into memberships values($1,$2,'owner')", [o[0].id, x.id]); return [o[0].id, o[1].id, x.id]; });
   me = { userId: user, name: "a@b.co", role: "owner", isDemo: false };
@@ -178,4 +182,52 @@ describe("growth modules", () => {
     expect((await one("select count(*) n from personas p join brands b on b.id=p.brand_id where b.name='RAVE' and p.name='Coffee replacer'")).n).toBe(0);
     await expect(withOrg(org2, (q) => q("insert into personas(org_id,brand_id,name) values($1,$2,'x')", [org2, B()]))).rejects.toThrow(/foreign key/);
   });
+});
+
+describe("access to more sources", () => {
+  const who = { userId: "", email: "a@b.co", isDemo: false }, PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(50)]), MP4 = Buffer.concat([Buffer.alloc(4), Buffer.from("ftypisom"), Buffer.alloc(50)]);
+  it("Search Console replaces imported days, reports the last real day, and then refuses files", async () => {
+    const d = addDays(new Date().toISOString().slice(0, 10), -3); await one("insert into search_performance(org_id,brand_id,date,query,page,clicks,impressions) values($1,$2,$3,'handmade soap','/old',50,500) returning 1", [org, B(), d]);
+    const id = (await one("insert into integrations(org_id,brand_id,platform,status,external_account_id,credentials_enc,config) values($1,$2,'search_console','connected','sc-domain:brand.in',$3,'{}') returning id", [org, B(), encrypt({ accessToken: "t", refreshToken: "r", expiresAt: Date.now() + 1e7 })])).id;
+    for (let i = 0; i < 2; i++) expect((await runSync(org, id, "manual", 10)).records).toBe(2);
+    expect(await one("select sum(clicks) c,sum(impressions) i,count(*) n from search_performance where date=$1", [d])).toEqual({ c: 13, i: 110, n: 2 }); expect((await one("select data_through::text t from integrations where id=$1", [id])).t).toBe(d);
+    const q = mock.log.find((l) => l.path.includes("searchAnalytics"))!; expect(q.body.dimensions).toEqual(["date", "query"]); expect(q.body.dataState).toBe("final");
+    await expect(withOrg(org, (x) => importCsv(x, brand, "search_console", `date,query,clicks,impressions\n${d},a,1,2`, who))).rejects.toThrow(/already syncing/);
+  });
+  it("GA4 keeps product interest per product, and repeats do not add up", async () => {
+    for (let i = 0; i < 2; i++) await runSync(org, ints.ga4, "manual", 5); const r = await withOrg(org, (q) => itemRows(q, B(), { since: addDays(todayIn("Asia/Kolkata"), -10), until: todayIn("Asia/Kolkata") } as any));
+    expect(r).toHaveLength(1); expect(r[0]).toMatchObject({ title: "Soap", viewed: 70, added: 12, purchased: 3 }); expect(r[0].cart_rate).toBeCloseTo(12 / 70, 4);
+  });
+  it("a scheduled file is read on saving, skipped when unchanged, and keeps the reason when it fails", async () => {
+    who.userId = user; const url = "https://files.example-brand.in/costs.csv?key=secret", x = { kind: "marketing_costs", name: "Costs", url, everyHours: 24 }, total = async () => (await one("select coalesce(sum(amount),0) s from marketing_costs where note='sched'")).s;
+    process.env.FILE_FETCH_MOCK = "nothing,useful\n1,2"; await expect(addSource(org, B(), x, who)).rejects.toMatchObject({ detail: { headers: ["nothing", "useful"] } }); expect((await one("select count(*) n from import_sources")).n).toBe(0);
+    process.env.FILE_FETCH_MOCK = "Date,Category,Amount,Note\n2026-01-05,Agency,100,sched"; const s = await addSource(org, B(), x, who); expect(s.imported!.rows).toBe(1); expect(JSON.stringify(await one("select * from import_sources"))).not.toContain("secret");
+    expect((await runSource(org, s.id)).status).toBe("unchanged"); process.env.FILE_FETCH_MOCK = "Date,Category,Amount,Note\n2026-01-05,Agency,150,sched"; expect((await runSource(org, s.id)).status).toBe("imported"); expect(await total()).toBe(150);
+    process.env.FILE_FETCH_MOCK = "Date,Category,Amount,Note\n2026-01-05,Agency,oops,sched"; expect((await runSource(org, s.id)).status).toBe("failed"); expect((await one("select last_error e from import_sources")).e).toMatch(/not a number/); expect(await total()).toBe(150);
+    expect((await runSource(org2, s.id)).status).toBe("gone"); delete process.env.FILE_FETCH_MOCK;
+    await expect(addSource(org, B(), { ...x, url: "https://127.0.0.1/a.csv" }, who)).rejects.toThrow(/public internet/); await expect(addSource(org, B(), { ...x, url: "http://a.in/a.csv" }, who)).rejects.toThrow(/https/); await expect(addSource(org2, B(), x, who)).rejects.toThrow(/Brand not found/);
+  });
+  it("uploads to the ad account only outside Analysis Only mode, and ads use the hash", async () => {
+    expect(sniff(Buffer.from("GIF89a...."))).toBeNull(); expect(sniff(MP4)).toEqual({ kind: "video", ext: "mp4" }); await expect(uploadMedia(org, ints.meta, Buffer.from("<html>"), "x.png", who)).rejects.toThrow(/JPG or PNG/);
+    await one("update brands set mode='read_only' where id=$1 returning 1", [B()]); mock.log.length = 0; await expect(uploadMedia(org, ints.meta, PNG, "x.png", who)).rejects.toThrow(/Analysis Only/); expect(mock.log).toHaveLength(0); await one("update brands set mode='assisted' where id=$1 returning 1", [B()]);
+    await expect(uploadMedia(org2, ints.meta, PNG, "x.png", who)).rejects.toThrow(/not found/); await expect(uploadMedia(org, ints.google, PNG, "x.png", who)).rejects.toThrow(/Meta/);
+    const i = await uploadMedia(org, ints.meta, PNG, "../My ad?.png", who), v = await uploadMedia(org, ints.meta, MP4, "v.mp4", who); expect(i).toMatchObject({ id: "hash1", kind: "image", name: "_My ad_.png" }); expect(mock.log.find((l) => l.path.endsWith("/adimages"))!.body.bytes).toBe(PNG.toString("base64"));
+    expect(await videoStatus(org, ints.meta, v.id)).toEqual({ ready: true, failed: false, thumbnail: "https://thumb.example/v.jpg" }); await expect(videoStatus(org, ints.meta, "999")).rejects.toThrow(/not found/);
+    const ad = (o: Row) => ({ name: "A" + Math.random(), primaryText: "P", headline: "H", url: "https://brand.in/p", utm: utm("meta", "c", "a"), ...o }), spec = (id: string, ads: Row[]) => Spec.parse({ platform: "meta", name: "Upload test", objective: "Traffic", funnel: "TOFU", url: "https://brand.in/p", dailyBudget: 300, integrationId: id, pageId: "5", countries: ["IN"], ads });
+    const s = spec(ints.meta, [ad({ imageHash: "hash1" }), ad({ videoId: "7701", imageUrl: "https://thumb.example/v.jpg" })]), names = async (x: any) => (await withOrg(org, (q) => validateSpec(q, brand, x, false))).checks.filter((c) => !c.ok && c.level === "error").map((c) => c.name);
+    expect(await names(s)).toEqual([]); expect(await names(spec(ints.meta, [ad({ imageHash: "other" })]))).toEqual(["Uploaded images"]);
+    const p = (await one("insert into campaign_proposals(org_id,brand_id,platform,name,spec,status) values($1,$2,'meta','Upload test',$3,'draft') returning id", [org, B(), JSON.stringify(s)])).id; await submitProposal(org, me, p);
+    mock.state.video = "processing"; await expect(decideProposal(org, me, p, true, { activate: false, confirm: "Upload test" })).rejects.toThrow(/still preparing/); expect(mock.log.some((l) => l.path.endsWith("/campaigns"))).toBe(false);
+    mock.state.video = "ready"; await submitProposal(org, me, p); await decideProposal(org, me, p, true, { activate: false, confirm: "Upload test" });
+    const [a, b] = mock.log.filter((l) => l.path.endsWith("/adcreatives")).map((l) => JSON.parse(l.body.object_story_spec)); expect(a.link_data.image_hash).toBe("hash1"); expect(a.link_data.picture).toBeUndefined(); expect(b.video_data).toMatchObject({ video_id: "7701", image_url: "https://thumb.example/v.jpg" });
+  });
+  it("Shopify's privacy messages: report, erase a customer for good, erase a store", async () => {
+    await runSync(org, ints.shopify, "manual", 10); const shop = "a.myshopify.com", c = { customer: { id: 1 } }, linked = async () => (await one("select count(*) n from orders where customer_id is not null and brand_id=$1 and external_id not like 'csv-%'", [B()])).n, before = await linked(), money = async () => (await one("select sum(net_sales) s from orders where brand_id=$1", [B()])).s, sales = await money();
+    await handlePrivacy("customers/data_request", shop, "d1", c); await handlePrivacy("customers/data_request", shop, "d1", c); const r = await withOrg(org, (q) => q("select status,held from privacy_requests")); expect(r).toHaveLength(1); expect(r[0]).toMatchObject({ status: "open", held: { customer: "1", orders: [{ name: "#100" }] } });
+    await handlePrivacy("customers/redact", shop, "r1", c); expect(await linked()).toBe(before - 1); await runSync(org, ints.shopify, "manual", 10); expect(await linked()).toBe(before - 1); expect(await money()).toBe(sales); expect(JSON.stringify(await withOrg(org, (q) => q("select held from privacy_requests")))).not.toContain('"customer"');
+    expect((await one("select count(*) n from raw_records where kind='order' and payload->>'customer' is not null")).n).toBe(0);
+    await handlePrivacy("shop/redact", shop, "s1", {}); expect((await one("select count(*) n from orders where brand_id=$1", [B()])).n).toBeGreaterThan(0); // connected and working: installed again
+    await one("update integrations set status='reauth_required' where id=$1 returning 1", [ints.shopify]); await handlePrivacy("shop/redact", shop, "s2", {}); expect((await one("select (select count(*) from orders where brand_id=$1)+(select count(*) from customers where brand_id=$1)+(select count(*) from integrations where id=$2) n", [B(), ints.shopify])).n).toBe(0); expect((await one("select count(*) n from daily_ad_metrics where brand_id=$1", [B()])).n).toBeGreaterThan(0);
+  });
+  it("scheduled and manual imports share one history", async () => { const f = Buffer.from("Date,Category,Amount\n2026-02-01,Tools,5"); await importFile(org, B(), "marketing_costs", f, { filename: "a.csv", who }); await expect(importFile(org, B(), "marketing_costs", f, { filename: "b.csv", who })).rejects.toThrow(/already imported/); });
 });

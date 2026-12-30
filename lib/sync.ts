@@ -1,10 +1,10 @@
 import { env } from "./env";
 import { audit, upsert, withOrg, type Q, type Row } from "./db";
-import { decrypt, encrypt } from "./crypto";
+import { decrypt, encrypt, sha256 } from "./crypto";
 import { AppError } from "./errors";
 import { addDays, dateIn, todayIn } from "./metrics/range";
 import { metaSync } from "./connectors/meta";
-import { ga4Sync, googleRefresh, googleSync } from "./connectors/google";
+import { ga4Sync, googleRefresh, googleSync, searchConsoleQueries } from "./connectors/google";
 import { ensureWebhooks, shopInfo, shopifyCheckouts, shopifyOrders, shopifyProducts, shopifyRefresh } from "./connectors/shopify";
 import { PlatformError } from "./connectors/http";
 import type { AdData, Creds, Window } from "./connectors/types";
@@ -44,10 +44,10 @@ export async function runSync(orgId: string, integrationId: string, trigger: "ma
   const { i, w, log } = start;
   try {
     const { creds } = await credentials(orgId, integrationId);
-    const { records, warnings } = i.platform === "shopify" ? await syncShopify(orgId, i, creds, w) : i.platform === "ga4" ? await syncGa4(orgId, i, creds, w) : await syncAds(orgId, i, creds, w);
+    const { records, warnings, through }: { records: number; warnings: string[]; through?: string | null } = i.platform === "shopify" ? await syncShopify(orgId, i, creds, w) : i.platform === "ga4" ? await syncGa4(orgId, i, creds, w) : i.platform === "search_console" ? await syncSearchConsole(orgId, i, creds, w) : await syncAds(orgId, i, creds, w);
     await withOrg(orgId, async (q) => {
       await q("update sync_logs set status=$2,records=$3,detail=$4,finished_at=now() where id=$1", [log, warnings.length ? "partial" : "success", records, JSON.stringify({ warnings })]);
-      await q("update integrations set status='connected',last_success_at=now(),data_through=$2,last_error=null where id=$1", [integrationId, w.until]);
+      await q("update integrations set status='connected',last_success_at=now(),data_through=coalesce($2,data_through),last_error=null where id=$1", [integrationId, through === undefined ? w.until : through]);
     });
     return { status: "success" as const, records, warnings };
   } catch (e) {
@@ -109,7 +109,7 @@ async function syncShopify(orgId: string, i: Row, creds: Creds, w: Window) {
   const today = todayIn(tz);
   await shopifyProducts(shop, creds, async (p) => { await withOrg(orgId, (q) => storeProducts(q, i.brand_id, p, today)); records += p.length; });
   let long = 0;
-  await shopifyOrders(shop, creds, w.since, async (o, raw) => { await withOrg(orgId, async (q) => { await storeOrders(q, i.brand_id, store, o, tz); await upsert(q, "raw_records", ["integration_id", "kind", "external_id"], raw.map((r) => ({ integration_id: i.id, kind: "order", external_id: r.id, payload: { ...r, customer: r.customer ? { id: r.customer.id } : null }, fetched_at: new Date() }))); }); records += o.length; long += o.filter((x) => x.truncated).length; });
+  await shopifyOrders(shop, creds, w.since, async (o, raw) => { await withOrg(orgId, async (q) => { await storeOrders(q, i.brand_id, store, o, tz); await upsert(q, "raw_records", ["integration_id", "kind", "external_id"], raw.map((r) => ({ integration_id: i.id, kind: "order", external_id: r.id, payload: { ...r, customer: null }, fetched_at: new Date() }))); }); records += o.length; long += o.filter((x) => x.truncated).length; });
   if (long) warnings.push(`${long} orders have more than 50 lines; their totals are understated.`);
   try { await shopifyCheckouts(shop, creds, w.since, async (c) => { await withOrg(orgId, (q) => upsert(q, "abandoned_checkouts", ["brand_id", "external_id"], c.map(({ created, ...x }) => ({ brand_id: i.brand_id, date: dateIn(created, tz), ...x })))); records += c.length; }); }
   catch (e) { if ((e as PlatformError).reauth) throw e; warnings.push(`Abandoned checkouts unavailable: ${(e as Error).message}`); }
@@ -124,7 +124,10 @@ export async function storeProducts(q: Q, brandId: string, products: Row[], date
   const vid = new Map((await upsert(q, "product_variants", ["brand_id", "external_id"], vs.map(({ quantity: _q, ...v }) => ({ brand_id: brandId, ...v })), ["id", "external_id"])).map((r) => [r.external_id, r.id]));
   await upsert(q, "inventory", ["variant_id", "date"], vs.filter((v) => v.quantity != null).map((v) => ({ variant_id: vid.get(v.external_id), date, quantity: v.quantity })));
 }
-export async function storeOrders(q: Q, brandId: string, storeId: string | null, orders: Row[], tz: string) {
+export async function storeOrders(q: Q, brandId: string, storeId: string | null, all: Row[], tz: string) {
+  // A customer erased at Shopify's request stays erased: their orders come back without them.
+  const gone = new Set((await q("select customer_hash h from privacy_requests where brand_id=$1 and topic='customers/redact' and customer_hash=any($2)", [brandId, all.filter((o) => o.customer).map((o) => sha256(o.customer.external_id))])).map((r) => r.h));
+  const orders = gone.size ? all.map((o) => (o.customer && gone.has(sha256(o.customer.external_id)) ? { ...o, customer: null } : o)) : all;
   const cust = new Map((await upsert(q, "customers", ["brand_id", "external_id"], orders.filter((o) => o.customer).map((o) => ({ brand_id: brandId, ...o.customer })), ["id", "external_id"])).map((r) => [r.external_id, r.id]));
   const ids = new Map((await upsert(q, "orders", ["brand_id", "external_id"], orders.map(({ customer, items: _i, transactions: _t, attribution: _a, truncated: _x, ...o }) => ({ brand_id: brandId, store_id: storeId, customer_id: customer ? cust.get(customer.external_id) : null, date: dateIn(o.processed_at, tz), updated_at: new Date(), ...o })), ["id", "external_id"])).map((r) => [r.external_id, r.id]));
   const map = async (t: string, ext: string[]) => new Map((await q(`select id,external_id from ${t} where brand_id=$1 and external_id=any($2)`, [brandId, ext.filter(Boolean)])).map((r) => [r.external_id, r.id]));
@@ -140,7 +143,19 @@ async function syncGa4(orgId: string, i: Row, creds: Creds, w: Window) {
   await withOrg(orgId, async (q) => {
     await upsert(q, "sessions", ["brand_id", "date", "dimension", "value"], d.rows.map((r) => ({ brand_id: i.brand_id, ...r })));
     await upsert(q, "funnel_events", ["brand_id", "date", "source", "event"], d.funnel.map((r) => ({ brand_id: i.brand_id, ...r })));
+    await upsert(q, "item_performance", ["brand_id", "date", "item_id", "item_name"], d.items.map((r) => ({ brand_id: i.brand_id, ...r })));
   });
   return { records: d.rows.length, warnings: d.warnings };
+}
+/** Search Console finishes a day two or three days later, so "data covers up to" is the last day it really returned. */
+async function syncSearchConsole(orgId: string, i: Row, creds: Creds, w: Window) {
+  let records = 0, through: string | null = null;
+  for (let until = w.until; until >= w.since; until = addDays(until, -7)) {
+    const since = addDays(until, -6) > w.since ? addDays(until, -6) : w.since, rows = await searchConsoleQueries(creds, i.external_account_id, { since, until }); if (!rows.length) continue;
+    // Replaces those days, so an earlier file import is not counted on top.
+    await withOrg(orgId, async (q) => { await q("delete from search_performance where brand_id=$1 and date=any($2::date[])", [i.brand_id, [...new Set(rows.map((r) => r.date))]]); await upsert(q, "search_performance", ["brand_id", "date", "query", "page"], rows.map((r) => ({ brand_id: i.brand_id, ...r }))); });
+    records += rows.length; const last = rows.reduce((a, r) => (r.date > a ? r.date : a), ""); if (!through || last > through) through = last;
+  }
+  return { records, warnings: [] as string[], through };
 }
 export const auditSync = (q: Q, userId: string, email: string, id: string) => audit(q, { userId, actor: email, action: "sync.requested", type: "integration", id });

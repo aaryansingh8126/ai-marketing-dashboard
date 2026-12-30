@@ -37,7 +37,9 @@ export async function orderInsight(q: Q, brandId: string, s: Span) {
   return { ...t, pairs, cancelRate: div(t.cancelled, t.all_orders), refundRate: div(t.refunded, t.valid), refundValueRate: div(t.refunds, t.gross), discountRate: div(t.discounts, t.gross), codShare: div(t.cod, t.cod + t.prepaid) } as Row;
 }
 
-/** Product lists that say why each product is on them. Traffic per product needs GA4 item reports, which are not imported, so no list pretends to have it. */
+/** Product lists that say why each product is on them. Traffic per product comes from GA4, see `fewCarts`. */
+/** Products many people open but few add to the cart: under 60% of the average rate, with at least 100 views. */
+export function fewCarts(items: Row[]) { const v = items.reduce((n, r) => n + r.viewed, 0), avg = div(items.reduce((n, r) => n + r.added, 0), v); return { avg, rows: avg ? items.filter((r) => r.viewed >= 100 && r.cart_rate < avg * 0.6).slice(0, 5) : [] }; }
 export function productLists(rows: Row[]) {
   const own = rows.filter((r) => r.id), sold = own.filter((r) => r.units >= 10), m = (r: Row) => div(r.contribution, r.sales);
   const top = (xs: Row[], v: (r: Row) => number | null) => xs.filter((r) => v(r) != null).sort((a, b) => v(b)! - v(a)!).slice(0, 5);

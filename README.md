@@ -3,7 +3,7 @@
 One place to see what is happening in your business today, why, and what to do next: sales, ads, store, creative, projects and approved campaigns.
 
 ![Today page with sample data](docs/screenshots/today.png)
- Works with Shopify, Meta Ads, Google Ads, Google Analytics 4 and Blinkit reports, for many organizations and brands.
+ Works with Shopify, Meta Ads, Google Ads, Google Analytics 4, Google Search Console and Blinkit reports, for many organizations and brands.
 
 ## Try it online
 

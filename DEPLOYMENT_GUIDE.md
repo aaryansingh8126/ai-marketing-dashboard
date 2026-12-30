@@ -24,7 +24,7 @@ Build the two images with the targets `web` and `worker`, and run the migration 
 
 ## Update
 
-Take a backup, then run the first command again. Migrations are forward only.
+Take a backup, then run `docker compose up -d --build` again. Migrations are forward only.
 
 ## Backups
 

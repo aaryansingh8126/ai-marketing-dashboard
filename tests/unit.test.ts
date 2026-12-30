@@ -62,3 +62,13 @@ describe("connectors and imports", () => {
   it("finds the header row, skips totals, reports missing columns", () => { const r = readCsv("blinkit_ads", "Report for Brand\nDate,Campaign Name,Estimated Budget Consumed,Direct Sales\n2026-01-01,A,\"1,000\",3000\nTotal,,1000,3000\n"); expect(r.rows).toHaveLength(1); expect(r.rows[0]).toMatchObject({ spend: 1000, purchase_value: 3000, clicks: null }); expect(r.missing).toContain("Clicks"); expect(() => readCsv("blinkit_ads", "a,b\n1,2")).toThrow(/Missing columns/); });
   it("UTMs and quality score", () => { expect(utm("meta", "Big Sale!", "Ad 1")).toBe("utm_source=facebook&utm_medium=paid&utm_campaign=big_sale&utm_content=ad_1"); const p = (points: number) => ({ points, reason: "" }); expect(qualityScore({ hook: p(15), visual: null, persona_relevance: p(15), product_clarity: p(15), offer_cta: p(10), copy: p(10), funnel_fit: p(10) })).toBe(100); expect(qualityScore({ hook: p(99), visual: p(0) })).toBe(50); });
 });
+
+import { base32, codeAt, matchCode, newRecoveryCodes, recoveryHash } from "../lib/totp";
+describe("two-factor codes", () => {
+  it("matches the published RFC 6238 examples", () => { const k = base32(Buffer.from("12345678901234567890")); for (const [t, c] of [[59, "287082"], [1111111109, "081804"], [1234567890, "005924"], [20000000000, "353130"]] as const) expect(codeAt(k, Math.floor(t / 30))).toBe(c); });
+  it("allows a slightly slow clock, never the same code twice", () => { const k = base32(Buffer.alloc(20, 3)), now = 1000; expect(matchCode(k, codeAt(k, now - 1), 0, now)).toBe(now - 1); expect(matchCode(k, codeAt(k, now), now, now)).toBeNull(); expect(matchCode(k, codeAt(k, now - 2), 0, now)).toBeNull(); expect(matchCode(k, "abc", 0, now)).toBeNull(); });
+  it("recovery codes differ, and spacing or case does not matter", () => { const c = newRecoveryCodes(); expect(new Set(c).size).toBe(10); expect(c[0]).toMatch(/^[A-Z2-7]{5}-[A-Z2-7]{5}$/); expect(recoveryHash(c[0].toLowerCase().replace("-", " "))).toBe(recoveryHash(c[0])); });
+});
+
+import { fewCarts } from "../lib/engines/store";
+it("lists products with many views and few carts, only with enough views", () => { const r = (title: string, viewed: number, added: number) => ({ title, viewed, added, cart_rate: added / viewed }), x = fewCarts([r("Good", 1000, 150), r("Weak", 800, 20), r("Tiny", 20, 0)]); expect(x.rows.map((y) => y.title)).toEqual(["Weak"]); expect(fewCarts([])).toEqual({ avg: null, rows: [] }); });

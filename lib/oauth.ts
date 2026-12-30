@@ -6,7 +6,7 @@ import { AppError } from "./errors";
 import { assertLimit } from "./plans";
 import { enqueueSync } from "./jobs";
 import { metaAccounts, metaAuthUrl, metaExchange } from "./connectors/meta";
-import { ga4Accounts, googleAccounts, googleAuthUrl, googleExchange } from "./connectors/google";
+import { ga4Accounts, googleAccounts, googleAuthUrl, googleExchange, searchConsoleSites } from "./connectors/google";
 import { shopDomain, shopifyAuthUrl, shopifyExchange, shopInfo, verifyShopifyHmac } from "./connectors/shopify";
 import type { Account, Creds } from "./connectors/types";
 
@@ -14,7 +14,7 @@ const redirectUri = (p: string) => `${env().APP_URL}/api/oauth/${p}/callback`;
 export async function startOAuth(s: Session, platform: string, brandId: string, shopIn?: string | null) {
   if (s.isDemo) throw new AppError("Demo workspace: create your own organization to connect accounts.");
   const state = token(), shop = platform === "shopify" ? shopDomain(shopIn ?? "") : null, uri = redirectUri(platform);
-  const url = platform === "meta" ? metaAuthUrl(state, uri) : platform === "google" || platform === "ga4" ? googleAuthUrl(platform, state, uri) : platform === "shopify" ? shopifyAuthUrl(shop!, state, uri) : null;
+  const url = platform === "meta" ? metaAuthUrl(state, uri) : platform === "google" || platform === "ga4" || platform === "search_console" ? googleAuthUrl(platform, state, uri) : platform === "shopify" ? shopifyAuthUrl(shop!, state, uri) : null;
   if (!url) throw new AppError("Unknown platform", 404);
   await withOrg(s.orgId, async (q) => { if (!(await q.one("select 1 from brands where id=$1", [brandId]))) throw new AppError("Brand not found", 404); await q("insert into oauth_states(state_hash,org_id,brand_id,user_id,platform,shop,expires_at) values($1,$2,$3,$4,$5,$6,now()+interval '15 minutes')", [sha256(state), s.orgId, brandId, s.userId, platform, shop]); });
   return url;
@@ -29,7 +29,7 @@ export async function finishOAuth(s: Session, platform: string, p: URLSearchPara
   let creds: Creds, accounts: Account[];
   if (platform === "shopify") { creds = await shopifyExchange(st.shop, code); const i = await shopInfo(st.shop, creds); accounts = [{ id: st.shop, name: i.name, currency: i.currencyCode, timezone: i.ianaTimezone }]; }
   else if (platform === "meta") { creds = await metaExchange(code, redirectUri(platform)); accounts = await metaAccounts(creds.accessToken); }
-  else { creds = await googleExchange(code, redirectUri(platform)); accounts = await (platform === "ga4" ? ga4Accounts : googleAccounts)(creds.accessToken); }
+  else { creds = await googleExchange(code, redirectUri(platform)); accounts = await (platform === "ga4" ? ga4Accounts : platform === "search_console" ? searchConsoleSites : googleAccounts)(creds.accessToken); }
   if (!accounts.length) throw new AppError("This login has no accounts to connect.");
   const sync = await withOrg(s.orgId, async (q) => {
     // Reconnecting refreshes existing connections that this login can still access.

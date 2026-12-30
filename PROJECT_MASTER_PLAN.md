@@ -31,7 +31,7 @@ One place where a founder, a marketing team or an agency sees what is happening,
 | --- | --- | --- |
 | 1 | Accounts, organizations, roles, separation | Completed |
 | 2 | Data model, imports, data checks | Completed |
-| 3 | Shopify, Meta, Google Ads and GA4 connections | Testing: needs real accounts |
+| 3 | Shopify, Meta, Google Ads, GA4 and Search Console connections | Testing: needs real accounts |
 | 4 | Dashboards, channels, funnel, leaks | Testing: needs real data |
 | 5 | Campaign, audience and creative intelligence | Testing: needs real data |
 | 6 | Store, checkout, stock, offers, profit | Testing: needs real data |

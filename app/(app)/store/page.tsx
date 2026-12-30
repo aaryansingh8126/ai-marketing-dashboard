@@ -1,13 +1,14 @@
 import { Bars, Card, cx, Empty, Facts, Note, PageHead, Table } from "@/components/ui";
 import type { Row } from "@/lib/db";
-import { customerInsight, orderInsight, productDetail, productLists } from "@/lib/engines/store";
+import { itemRows } from "@/lib/metrics/queries";
+import { customerInsight, fewCarts, orderInsight, productDetail, productLists } from "@/lib/engines/store";
 import { day, fmt } from "@/lib/format";
 import { div } from "@/lib/metrics/formulas";
 import { pageContext, type SP } from "@/lib/page";
 export const metadata = { title: "Customers and orders" };
 export default async function Store({ searchParams }: { searchParams: SP }) {
-  const { brand, range: r, q } = await pageContext(searchParams), cur = brand.currency, { c, o, p } = await q(async (x) => ({ c: await customerInsight(x, brand.id), o: await orderInsight(x, brand.id, r), p: await productDetail(x, brand.id, r) }));
-  const l = productLists(p), months = [0, 1, 2, 3, 4, 5, 6].filter((m) => c.cohorts.some((h: Row) => h.months[m] != null)), mon = (d: string) => new Intl.DateTimeFormat("en-IN", { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(d + "T00:00:00Z"));
+  const { brand, range: r, q } = await pageContext(searchParams), cur = brand.currency, { c, o, p, items } = await q(async (x) => ({ c: await customerInsight(x, brand.id), o: await orderInsight(x, brand.id, r), p: await productDetail(x, brand.id, r), items: await itemRows(x, brand.id, r) }));
+  const l = productLists(p), few = fewCarts(items), months = [0, 1, 2, 3, 4, 5, 6].filter((m) => c.cohorts.some((h: Row) => h.months[m] != null)), mon = (d: string) => new Intl.DateTimeFormat("en-IN", { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(d + "T00:00:00Z"));
   const list = (title: string, sub: string, rows: Row[], v: (x: Row) => string) => <Card title={title} sub={sub}>{rows.length ? <Facts rows={rows.map((x) => [x.title, v(x)])} /> : <p className="text-sub">No product fits this list for these dates.</p>}</Card>;
   return <><PageHead title="Customers and orders" sub={`Orders cover ${day(r.since)} to ${day(r.until)}. Customer value and repeat rates use the full order history.`} />
     {!o.all_orders && !c.customers ? <Card><Empty title="No store orders" href="/integrations" cta="Connect or import orders">Connect Shopify or import an orders file.</Empty></Card> : <>
@@ -22,6 +23,6 @@ export default async function Store({ searchParams }: { searchParams: SP }) {
         <Card title="Bought together" sub="In the same order, at least 5 times. Use these for bundles">{o.pairs.length ? <Bars type="number" rows={o.pairs.map((x: Row) => ({ label: `${x.a} + ${x.b}`, value: x.n, note: "orders" }))} /> : <p className="text-sub">No pair of products appears together in 5 orders in this period.</p>}</Card>
       </div>
       <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4">{list("Best sellers", "By net sales", l.best, (x) => fmt(x.sales, "money", cur))}{list("Highest margin", "After product and delivery cost", l.margin, (x) => fmt(x.margin, "pct"))}{list("Lowest margin", "Under 25%", l.low, (x) => fmt(x.margin, "pct"))}{list("Often refunded", "Over 5% of units", l.returned, (x) => fmt(x.refund_rate, "pct"))}</div>
-      <div className="mt-4"><Note tone="none">Conversion per product needs GA4 item reports, which are not imported yet, so no &quot;high traffic, low conversion&quot; list is shown.</Note></div></>}
+      <div className="mt-4">{items.length ? list("Many views, few carts", `Added to the cart far less often than your average of ${fmt(few.avg, "pct")}. Check price, photos and stock`, few.rows, (x) => `${fmt(x.viewed)} views, ${fmt(x.cart_rate, "pct")} added`) : <Note tone="none">Connect Google Analytics 4 to see products that many people open but few buy.</Note>}</div></>}
   </>;
 }

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHmac } from "node:crypto";
+import net from "node:net";
 import { existsSync } from "node:fs";
 import IORedis from "ioredis";
 import pg from "pg";
@@ -7,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrate } from "../scripts/migrate";
 import { ROUTES } from "../lib/api/routes";
 import { can } from "../lib/auth";
+import { codeAt, stepNow } from "../lib/totp";
 import { startMock } from "./mock-platforms";
 
 /** Runs the production build and the worker against a clean database, clean Redis database and local platform stand-ins. Needs `npm run build` first. */
@@ -23,18 +25,20 @@ class User {
   }
 }
 const owner = new User(), viewer = new User(), analyst = new User(), stranger = new User();
+/** The smallest mail server that can take one message. */
+const mails: string[] = [], smtp = net.createServer((c) => { let data = false, text = ""; const say = (x: string) => c.write(x + "\r\n"); say("220 test"); c.on("error", () => {}); c.on("data", (d) => { if (data) { text += d; if (text.endsWith("\r\n.\r\n")) { mails.push(text.replace(/=\r\n/g, "").replace(/=3D/g, "=")); data = false; text = ""; say("250 ok"); } return; } for (const l of String(d).split("\r\n").filter(Boolean)) { if (/^DATA/i.test(l)) { data = true; say("354 go"); } else if (/^QUIT/i.test(l)) { say("221 bye"); c.end(); } else say("250 ok"); } }); });
 const until = async (f: () => Promise<any>, ms = 8_000) => { const end = Date.now() + ms; for (;;) { const v = await f().catch(() => null); if (v) return v; if (Date.now() > end) throw new Error("timed out\n" + out.slice(-15).join("")); await new Promise((r) => setTimeout(r, 150)); } };
 
 describe.skipIf(!DB)("HTTP API, OAuth and worker", () => {
   beforeAll(async () => {
     if (!existsSync(".next/standalone/server.js")) throw new Error("Run npm run build first");
     db = new pg.Pool({ connectionString: DB }); await db.query("drop schema public cascade; create schema public"); await migrate(DB!);
-    const r = new IORedis(REDIS); await r.flushdb(); await r.quit(); mock = await startMock(); const u = mock.url;
-    const env = { ...process.env, NODE_ENV: "production", PORT: String(PORT), HOSTNAME: "127.0.0.1", DATABASE_URL: DB, REDIS_URL: REDIS, APP_URL: APP, PROXY_ORIGINS: "https://proxy.example", ENCRYPTION_KEY: Buffer.alloc(32, 9).toString("base64"), META_APP_ID: "m", META_APP_SECRET: "m", GOOGLE_CLIENT_ID: "g", GOOGLE_CLIENT_SECRET: "g", SHOPIFY_API_KEY: "s", SHOPIFY_API_SECRET: SECRET, META_GRAPH_URL: u + "/meta", GOOGLE_ADS_URL: u + "/google", GOOGLE_TOKEN_URL: u + "/google/token", GA4_DATA_URL: u + "/ga4", GA4_ADMIN_URL: u + "/ga4", SHOPIFY_URL_OVERRIDE: u + "/shopify", ANTHROPIC_API_KEY: "" } as NodeJS.ProcessEnv;
+    const r = new IORedis(REDIS); await r.flushdb(); await r.quit(); mock = await startMock(); const u = mock.url; await new Promise<void>((ok) => smtp.listen(0, "127.0.0.1", ok));
+    const env = { ...process.env, NODE_ENV: "production", PORT: String(PORT), HOSTNAME: "127.0.0.1", DATABASE_URL: DB, REDIS_URL: REDIS, APP_URL: APP, PROXY_ORIGINS: "https://proxy.example", ENCRYPTION_KEY: Buffer.alloc(32, 9).toString("base64"), META_APP_ID: "m", META_APP_SECRET: "m", GOOGLE_CLIENT_ID: "g", GOOGLE_CLIENT_SECRET: "g", SHOPIFY_API_KEY: "s", SHOPIFY_API_SECRET: SECRET, META_GRAPH_URL: u + "/meta", GOOGLE_ADS_URL: u + "/google", GOOGLE_TOKEN_URL: u + "/google/token", GA4_DATA_URL: u + "/ga4", GA4_ADMIN_URL: u + "/ga4", SHOPIFY_URL_OVERRIDE: u + "/shopify", ANTHROPIC_API_KEY: "", SEARCH_CONSOLE_URL: u + "/gsc", SMTP_URL: `smtp://127.0.0.1:${(smtp.address() as net.AddressInfo).port}`, MAIL_FROM: "app@x.co" } as NodeJS.ProcessEnv;
     for (const args of [[".next/standalone/server.js"], ["--import", "tsx", "worker/index.ts"]]) { const p = spawn(process.execPath, args, { env }); p.stdout!.on("data", (d) => out.push(String(d))); p.stderr!.on("data", (d) => out.push(String(d))); procs.push(p); }
     await until(async () => (await fetch(APP + "/api/health")).ok);
   });
-  afterAll(async () => { for (const p of procs) p.kill(); mock?.close(); await db?.end(); });
+  afterAll(async () => { for (const p of procs) p.kill(); mock?.close(); smtp.close(); await db?.end(); });
 
   it("signs up, blocks weak passwords and foreign origins", async () => {
     const b = { name: "O", organization: "Org", email: "o@x.co", password: "long-password-1" };
@@ -133,6 +137,46 @@ describe.skipIf(!DB)("HTTP API, OAuth and worker", () => {
   it("Shopify webhooks need a valid signature and count once", async () => {
     const body = "{}", send = (sig: string, id = "w1") => fetch(APP + "/api/webhooks/shopify", { method: "POST", body, headers: { "x-shopify-hmac-sha256": sig, "x-shopify-shop-domain": "a.myshopify.com", "x-shopify-webhook-id": id, "x-shopify-topic": "orders/create" } }), good = createHmac("sha256", SECRET).update(body).digest("base64");
     expect((await send("bad")).status).toBe(401); expect((await send(good)).status).toBe(200); expect((await send(good)).status).toBe(200); expect((await db.query("select count(*)::int n from webhook_deliveries where external_id like '%:w1'")).rows[0].n).toBeLessThanOrEqual(1);
+  });
+  it("Shopify's privacy webhooks: bad signature 401, bad body 400, good ones 200", async () => {
+    const send = (topic: string, body: string, ok = true) => fetch(APP + "/api/webhooks/shopify", { method: "POST", body, headers: { "x-shopify-hmac-sha256": ok ? createHmac("sha256", SECRET).update(body).digest("base64") : "AAAA", "x-shopify-shop-domain": "gone.myshopify.com", "x-shopify-webhook-id": "p1", "x-shopify-topic": topic } }).then((r) => r.status);
+    for (const t of ["customers/data_request", "customers/redact", "shop/redact"]) { expect(await send(t, '{"customer":{"id":5}}')).toBe(200); expect(await send(t, "{}", false)).toBe(401); } expect(await send("shop/redact", "nope")).toBe(400);
+  });
+  it("Search Console connects read-only, and only verified sites are offered", async () => {
+    const full = await owner.go("POST", "invitations", { email: "extra@x.co", role: "viewer" }); expect(full.text).toMatch(/plan/i); await db.query("update organizations set plan='agency' where name='Org'"); // the starter plan is full by now
+    const r = await owner.go("GET", `/api/oauth/search_console/start?brand=${brand}`), to = new URL(r.headers.get("location")!); expect(to.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/webmasters.readonly");
+    await owner.go("GET", `/api/oauth/search_console/callback?code=c&state=${to.searchParams.get("state")}`); const i = (await db.query("select id,status,config from integrations where platform='search_console'")).rows[0]; expect(i.status).toBe("select_account"); expect(i.config.accounts.map((a: any) => a.id)).toEqual(["sc-domain:brand.in"]);
+    expect((await owner.go("POST", `integrations/${i.id}/select-account`, { accountId: "sc-domain:brand.in" })).status).toBe(200); await until(async () => (await db.query("select count(*)::int n from search_performance")).rows[0].n === 2);
+    expect((await owner.go("DELETE", `integrations/${i.id}?data=1`)).status).toBe(200); expect((await db.query("select (select count(*) from search_performance)::int s,(select count(*) from orders)::int o")).rows[0].s).toBe(0); expect((await db.query("select count(*)::int n from orders")).rows[0].n).toBeGreaterThan(0);
+  });
+  it("uploads: signed in, same site, own organization, real image, size limit", async () => {
+    const id = (await db.query("select id from integrations where platform='meta' and brand_id=$1 and status='connected'", [brand])).rows[0].id, png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+    const up = async (u: User, body: Uint8Array, origin = APP) => (await fetch(`${APP}/api/v1/integrations/${id}/media?name=a.png`, { method: "POST", body: body as BodyInit, headers: { origin, cookie: [...u.jar].map(([k, v]) => `${k}=${v}`).join("; "), "x-forwarded-for": u.ip } }));
+    expect((await up(new User(), png)).status).toBe(401); expect((await up(viewer, png)).status).toBe(403); expect((await up(owner, png, "https://evil.example")).status).toBe(403); expect((await up(stranger, png)).status).toBe(404); expect((await up(owner, new Uint8Array(20))).status).toBe(422); expect((await up(owner, new Uint8Array(100_000_001)).catch(() => ({ status: 413 }))).status).toBe(413);
+    expect(await (await up(owner, png)).json()).toMatchObject({ kind: "image", id: "hash1" }); expect((await owner.go("GET", `integrations/${id}/media`)).json).toHaveLength(1); expect((await stranger.go("GET", `integrations/${id}/media`)).json).toEqual([]);
+  });
+  it("a scheduled file cannot point inside the network", async () => { for (const url of ["https://127.0.0.1/x.csv", "https://169.254.169.254/latest", "https://[::1]/x", "https://localhost/x.csv"]) { const r = await owner.go("POST", `brands/${brand}/import-sources`, { kind: "orders", name: "x", url }); expect(r.status).toBe(422); expect(r.text).toMatch(/public internet/); } expect((await owner.go("GET", `brands/${brand}/import-sources`)).json).toEqual([]); });
+  it("password reset: same answer for everyone, link works once, every device is signed out", async () => {
+    const u = new User("10.5.5.1"), dev = new User("10.5.5.2"), b = { email: "p@x.co", password: "long-password-1" }; await u.go("POST", "auth/signup", { ...b, name: "P", organization: "P" }); await dev.go("POST", "auth/login", b);
+    const x = await new User("10.5.5.3").go("POST", "auth/forgot", { email: "nobody@x.co" }), y = await new User("10.5.5.3").go("POST", "auth/forgot", { email: b.email }); expect(x.text).toBe(y.text); expect(x.status).toBe(200);
+    const mail = await until(async () => mails.find((m) => /reset\?token=/.test(m))); expect(mails.filter((m) => m.includes("nobody@"))).toHaveLength(0); const token = /reset\?token=([\w-]+)/.exec(mail)![1];
+    expect((await db.query("select 1 from password_resets where token_hash=$1", [token])).rowCount).toBe(0); // only a hash is stored
+    expect((await new User().go("POST", "auth/reset", { token, password: "short" })).status).toBe(422); expect((await new User().go("POST", "auth/reset", { token, password: "long-password-2" })).status).toBe(200); expect((await new User().go("POST", "auth/reset", { token, password: "long-password-3" })).status).toBe(410);
+    expect((await u.go("GET", "me")).status).toBe(401); expect((await dev.go("GET", "me")).status).toBe(401); expect((await new User().go("POST", "auth/login", b)).status).toBe(401); expect((await u.go("POST", "auth/login", { ...b, password: "long-password-2" })).status).toBe(200);
+    await dev.go("POST", "auth/login", { ...b, password: "long-password-2" }); expect((await u.go("POST", "me/password", { current: "wrong", password: "long-password-4" })).status).toBe(403); expect((await u.go("POST", "me/password", { current: "long-password-2", password: "long-password-4" })).status).toBe(200); expect((await u.go("GET", "me")).status).toBe(200); expect((await dev.go("GET", "me")).status).toBe(401);
+  });
+  it("two-factor: no session without the code, codes work once, guessing stops, an invitation is no way around", async () => {
+    const b = { email: "t@x.co", password: "long-password-1" }, u = new User("10.6.6.1"), other2 = new User("10.6.6.2"); await u.go("POST", "auth/signup", { ...b, name: "T", organization: "T" }); await other2.go("POST", "auth/login", b);
+    expect((await u.go("POST", "me/two-factor/start", { password: "nope" })).status).toBe(403); const { secret, qr } = (await u.go("POST", "me/two-factor/start", { password: b.password })).json; expect(qr).toContain("<svg");
+    expect((await new User("10.6.6.3").go("POST", "auth/login", b)).json).toEqual({ ok: true }); // still off until confirmed
+    const { recoveryCodes } = (await u.go("POST", "me/two-factor/confirm", { code: codeAt(secret, stepNow()) })).json; expect(recoveryCodes).toHaveLength(10); expect((await u.go("GET", "me")).status).toBe(200); expect((await other2.go("GET", "me")).status).toBe(401);
+    const d = new User("10.6.6.4"), l = await d.go("POST", "auth/login", b); expect(l.json.twoFactor).toBe(true); expect(l.headers.getSetCookie()).toEqual([]); expect((await d.go("GET", "me")).status).toBe(401);
+    const send = (challenge: string, code: string) => d.go("POST", "auth/two-factor", { challenge, code }); expect((await send(l.json.challenge, codeAt(secret, stepNow() - 5))).status).toBe(401); expect((await send(l.json.challenge, recoveryCodes[0].toLowerCase())).status).toBe(200); expect((await d.go("GET", "me")).status).toBe(200);
+    expect((await send(l.json.challenge, recoveryCodes[1])).status).toBe(410); const again = (await d.go("POST", "auth/login", b)).json.challenge; expect((await send(again, recoveryCodes[0])).status).toBe(401);
+    const link = (await owner.go("POST", "invitations", { email: b.email, role: "viewer" })).json.link as string, inv = await new User().go("POST", "auth/accept-invite", { token: new URL(link).searchParams.get("token"), password: b.password }); expect(inv.json.twoFactor).toBe(true); expect(inv.headers.getSetCookie()).toEqual([]);
+    // One wrong code is still counted (the finished sign-in took its own away); a fresh challenge does not reset it.
+    const codes: number[] = []; for (let i = 0; i < 10; i++) { const c = (await d.go("POST", "auth/login", b)).json?.challenge ?? again; codes.push((await new User(`10.6.7.${i}`).go("POST", "auth/two-factor", { challenge: c, code: "000000" })).status); } expect(codes.filter((c) => c === 401)).toHaveLength(9); expect(codes.at(-1)).toBe(429);
+    expect((await send(again, recoveryCodes[2])).status).toBe(429); await db.query("delete from login_challenges"); expect((await u.go("POST", "me/two-factor/off", { password: b.password, code: "123" })).status).toBe(403); expect((await u.go("POST", "me/two-factor/off", { password: b.password, code: recoveryCodes[3] })).status).toBe(200); expect((await db.query("select totp_enabled_at t,totp_secret_enc s from users where email=$1", [b.email])).rows[0]).toEqual({ t: null, s: null });
   });
   it("the full audit is saved, and plans can be changed only by the operator", async () => {
     const a = await owner.go("POST", `brands/${brand}/full-audit`, { range: "30d" }); expect(a.status).toBe(200); expect((await viewer.go("GET", `audits/${a.json.id}`)).json.steps).toHaveLength(12); expect((await stranger.go("GET", `audits/${a.json.id}`)).status).toBe(404);

@@ -110,6 +110,20 @@ export async function metaApply(creds: Creds, currency: string, type: string, ex
   return get(extId, creds.accessToken, { fields: "id,name,status,daily_budget" });
 }
 
+/** The hash, not the web address, is what an ad refers to: addresses expire. */
+export async function metaUploadImage(creds: Creds, account: string, b: Buffer, name: string) {
+  const r = await metaPost(`act_${account}/adimages`, creds.accessToken, { name, bytes: b.toString("base64") }, true), i = Object.values(r.images ?? {})[0] as Row | undefined; // the same image always gets the same hash, so repeating is safe
+  if (!i?.hash) throw new AppError("Meta did not accept this image.", 502); return { id: i.hash as string, url: (i.url ?? null) as string | null };
+}
+export async function metaUploadVideo(creds: Creds, account: string, b: Buffer, name: string) {
+  const f = new FormData(); f.set("name", name); f.set("source", new Blob([new Uint8Array(b)], { type: "video/mp4" }), name);
+  const r = await call(`${base()}/act_${account}/advideos`, { platform: "meta", method: "POST", headers: { Authorization: `Bearer ${creds.accessToken}` }, multipart: f, timeout: 600_000, parseError });
+  if (!r.id) throw new AppError("Meta did not accept this video.", 502); return { id: String(r.id), url: null as string | null };
+}
+export async function metaVideo(creds: Creds, id: string) {
+  const v = await get(id, creds.accessToken, { fields: "status,picture" }), s = v.status?.video_status as string | undefined;
+  return { ready: s === "ready", failed: s === "error" || s === "expired", thumbnail: s === "ready" ? ((v.picture ?? null) as string | null) : null };
+}
 export const META_OBJECTIVE: Record<string, string> = { Awareness: "OUTCOME_AWARENESS", Traffic: "OUTCOME_TRAFFIC", Engagement: "OUTCOME_ENGAGEMENT", Leads: "OUTCOME_LEADS", Sales: "OUTCOME_SALES", "App promotion": "OUTCOME_APP_PROMOTION" };
 const GOAL: Record<string, string> = { Awareness: "REACH", Traffic: "LANDING_PAGE_VIEWS", Engagement: "POST_ENGAGEMENT", Leads: "OFFSITE_CONVERSIONS", Sales: "OFFSITE_CONVERSIONS" };
 /** Builds the exact Graph API payloads. Everything is created PAUSED. */
@@ -122,8 +136,8 @@ export function metaPayloads(spec: Row, currency: string) {
       targeting: { geo_locations: { countries: spec.countries }, age_min: spec.ageMin, age_max: spec.ageMax, ...(spec.gender === "female" ? { genders: [2] } : spec.gender === "male" ? { genders: [1] } : {}), ...(spec.audienceIds?.length ? { custom_audiences: spec.audienceIds.map((id: string) => ({ id })) } : {}),
         ...(spec.placements?.length ? { publisher_platforms: spec.placements } : {}), targeting_automation: { advantage_audience: spec.advantageAudience ? 1 : 0 } } }),
     creative: (a: Row) => ({ name: a.name, url_tags: a.utm, object_story_spec: { page_id: spec.pageId, ...(a.videoId
-      ? { video_data: { video_id: a.videoId, image_url: a.imageUrl, message: a.primaryText, title: a.headline, link_description: a.description, call_to_action: { type: a.cta, value: { link: a.url } } } }
-      : { link_data: { link: a.url, message: a.primaryText, name: a.headline, description: a.description, picture: a.imageUrl, call_to_action: { type: a.cta, value: { link: a.url } } } }) } }),
+      ? { video_data: { video_id: a.videoId, ...(a.imageHash ? { image_hash: a.imageHash } : { image_url: a.imageUrl }), message: a.primaryText, title: a.headline, link_description: a.description, call_to_action: { type: a.cta, value: { link: a.url } } } }
+      : { link_data: { link: a.url, message: a.primaryText, name: a.headline, description: a.description, ...(a.imageHash ? { image_hash: a.imageHash } : { picture: a.imageUrl }), call_to_action: { type: a.cta, value: { link: a.url } } } }) } }),
     ad: (adSetId: string, creativeId: string, a: Row) => ({ name: a.name, adset_id: adSetId, creative: { creative_id: creativeId }, status: "PAUSED" }),
   };
 }
@@ -138,6 +152,7 @@ export async function metaPublish(creds: Creds, account: Account, spec: Row, sta
     try { state[key] = (await metaPost(path, t, body)).id; } catch (e) { if ((e as any).status >= 400 && (e as any).status < 500) delete state.inFlight; await save(state); throw e; }
     delete state.inFlight; await save(state); return state[key] as string;
   };
+  for (const v of new Set((spec.ads as Row[]).map((a) => a.videoId).filter(Boolean))) if ((await get(v, t, { fields: "status" })).status?.video_status === "processing") throw new AppError("Meta is still preparing a video in this campaign. Try again in a few minutes.", 409);
   if (!state.checked) { await metaPost(`${act}/campaigns`, t, { ...p.campaign, execution_options: ["validate_only"] }); state.checked = true; }
   const cid = await create("campaign", `${act}/campaigns`, p.campaign), sid = await create("adSet", `${act}/adsets`, p.adSet(cid)), adIds: string[] = [];
   for (const [i, a] of (spec.ads as Row[]).entries()) { const cr = await create(`creative_${i}`, `${act}/adcreatives`, p.creative(a)); adIds.push(await create(`ad_${i}`, `${act}/ads`, p.ad(sid, cr, a))); }

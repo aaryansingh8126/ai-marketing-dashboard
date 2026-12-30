@@ -2,9 +2,9 @@ import { writeFileSync } from "node:fs";
 import pg from "pg";
 /** Writes DATABASE_SCHEMA.md from a migrated database, so the document cannot drift from the migrations. */
 const GROUPS: [string, string][] = [
-  ["Accounts and access", "organizations users roles role_permissions memberships invitations auth_sessions plans brands"], ["Brand memory and customers", "brand_profiles personas offers"],
-  ["Connections and imports", "integrations oauth_states stores ad_accounts sync_logs webhook_deliveries import_files raw_records"], ["Advertising", "campaigns ad_sets ads creatives creative_assets daily_ad_metrics ad_metric_breakdowns reach_windows entity_snapshots"],
-  ["Store", "product_catalog product_variants inventory customers orders order_items payment_transactions abandoned_checkouts attribution_records marketplace_sales"], ["Site and search", "sessions funnel_events page_audits experiments seo_keywords search_performance content_items"],
+  ["Accounts and access", "organizations users roles role_permissions memberships invitations auth_sessions password_resets login_challenges plans brands"], ["Brand memory and customers", "brand_profiles personas offers"],
+  ["Connections and imports", "integrations oauth_states stores ad_accounts sync_logs webhook_deliveries import_files import_sources media_uploads privacy_requests raw_records"], ["Advertising", "campaigns ad_sets ads creatives creative_assets daily_ad_metrics ad_metric_breakdowns reach_windows entity_snapshots"],
+  ["Store", "product_catalog product_variants inventory customers orders order_items payment_transactions abandoned_checkouts attribution_records marketplace_sales"], ["Site and search", "sessions funnel_events page_audits experiments seo_keywords search_performance item_performance content_items"],
   ["Money", "product_costs marketing_costs"], ["Creative production", "creative_briefs copy_library"], ["Competitors", "competitors competitor_snapshots competitor_ads"],
   ["Decisions and execution", "campaign_recommendations campaign_proposals optimization_actions approvals automation_rules workflows workflow_runs"], ["Work", "projects milestones tasks project_links comments"],
   ["Insight and records", "alerts notification_channels reports audit_runs agent_runs ai_analysis_history audit_logs"],

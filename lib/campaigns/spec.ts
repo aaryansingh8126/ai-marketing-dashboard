@@ -1,6 +1,6 @@
 import { z } from "zod";
 const Ad = z.object({ name: z.string().min(1).max(200), angle: z.string().max(200).default(""), hook: z.string().max(500).default(""), primaryText: z.string().max(3000).default(""), headline: z.string().max(255).default(""), description: z.string().max(255).default(""),
-  cta: z.enum(["SHOP_NOW", "LEARN_MORE", "SIGN_UP", "GET_OFFER", "ORDER_NOW", "CONTACT_US"]).default("SHOP_NOW"), url: z.string().max(2000), utm: z.string().max(1000), imageUrl: z.string().max(2000).default(""), videoId: z.string().max(50).default(""),
+  cta: z.enum(["SHOP_NOW", "LEARN_MORE", "SIGN_UP", "GET_OFFER", "ORDER_NOW", "CONTACT_US"]).default("SHOP_NOW"), url: z.string().max(2000), utm: z.string().max(1000), imageUrl: z.string().max(2000).default(""), /** Set when the image was uploaded here. Belongs to one ad account. */ imageHash: z.string().max(100).default(""), videoId: z.string().max(50).default(""),
   headlines: z.array(z.string().max(100)).max(15).default([]), descriptions: z.array(z.string().max(200)).max(4).default([]), visualBrief: z.string().max(2000).default("") });
 export const Spec = z.object({
   platform: z.enum(["meta", "google", "blinkit"]), name: z.string().min(3).max(200), objective: z.enum(["Awareness", "Traffic", "Engagement", "Leads", "Sales", "App promotion"]), funnel: z.enum(["TOFU", "MOFU", "BOFU"]),

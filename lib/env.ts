@@ -21,6 +21,7 @@ const schema = z.object({
   GOOGLE_TOKEN_URL: z.string().default("https://oauth2.googleapis.com/token"),
   GA4_DATA_URL: z.string().default("https://analyticsdata.googleapis.com"),
   GA4_ADMIN_URL: z.string().default("https://analyticsadmin.googleapis.com"),
+  SEARCH_CONSOLE_URL: z.string().default("https://www.googleapis.com"),
   SHOPIFY_API_KEY: opt, SHOPIFY_API_SECRET: opt,
   SHOPIFY_API_VERSION: z.string().default("2026-10"),
   SHOPIFY_SCOPES: z.string().default("read_orders,read_products,read_customers,read_inventory"),

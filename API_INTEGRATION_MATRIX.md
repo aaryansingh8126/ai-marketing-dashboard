@@ -7,10 +7,10 @@ Checked against the platforms' own documentation in December 2026. Rules change,
 | Platform | Reads | Can change | Not available |
 | --- | --- | --- | --- |
 | Shopify | Orders, products, stock, refunds, payments, checkouts | Nothing in the store. The app only registers its own webhooks | Payments that failed before an order existed |
-| Meta Ads | Campaigns, ad sets, ads, creatives, daily results, breakdowns | Pause, resume, budget, rename, new campaigns | Buyer-level data |
+| Meta Ads | Campaigns, ad sets, ads, creatives, daily results, breakdowns | Pause, resume, budget, rename, new campaigns, image and video upload to the ad library | Buyer-level data |
 | Google Ads | Campaigns, ad groups, ads, search terms, impression share | Pause, resume, budget, rename, new Search campaigns | Other campaign types from the builder |
-| Google Analytics 4 | Sessions, events, devices, landing pages | Nothing | Item reports are not built |
-| Search Console | By file import only | Nothing | Direct connection is not built |
+| Google Analytics 4 | Sessions, events, devices, landing pages, views and carts per product | Nothing | Visitors who block tracking |
+| Search Console | Searches by day with clicks, views and position | Nothing | Searches Google hides for privacy. The last 2 to 3 days arrive late |
 | Blinkit Ads | By file import only | Nothing | No public ads API was found. Ask your Blinkit contact about partner access |
 | Google Tag Manager | Not built | Not built | |
 
@@ -22,7 +22,7 @@ Checked against the platforms' own documentation in December 2026. Rules change,
 | Meta, version v27.0 | A Meta app; app review and business verification for accounts that are not yours | `ads_read`, `ads_management`, `business_management`, `pages_show_list`, `pages_read_engagement` | Reports per account and hour: 600 + 400 × active ads on the limited tier, 190,000 + 400 × active ads with full access | No separate API fee found | Meta Ads export |
 | Google Ads, version v26 | A Google Cloud project with the Google Ads API and an OAuth client | `adwords` scope. The project needs Explorer access or higher for real accounts | Per day: Test 15,000 (test accounts only), Explorer 2,880, Basic 15,000, Standard without a daily cap | No separate API fee found | Google Ads export |
 | Google Analytics 4 | The same OAuth client | `analytics.readonly`; Google verification for public use | Per property: 200,000 tokens a day, 40,000 an hour | No separate API fee found | GA4 daily totals |
-| Search Console | Not built | Would need `webmasters.readonly` | 1,200 queries a minute per site | No separate API fee found | Queries export |
+| Search Console | The same OAuth client, with the Search Console API switched on | `webmasters.readonly` | 1,200 queries a minute per site | No separate API fee found | Queries export |
 | Claude API | An Anthropic key | None | Depends on your account | Paid per token; the plan's monthly token limit caps it | Everything except written AI answers still works |
 
 **Google Ads developer tokens ended on 9 September 2026.** Access now belongs to the Google Cloud project, and the old header is ignored. Leave `GOOGLE_ADS_DEVELOPER_TOKEN` empty. Google says a future major version will reject it.
@@ -37,6 +37,8 @@ When a limit is reached the app waits as long as the platform asks and tries aga
 | Meta | `act_{id}/campaigns`, `adsets`, `ads`, `insights`; `/{campaign}` to change |
 | Google Ads | `customers/{id}/googleAds:searchStream`, `googleAds:mutate` |
 | GA4 | `properties/{id}:runReport` |
+| Search Console | `webmasters/v3/sites`, `searchAnalytics/query` |
+| Meta uploads | `act_{id}/adimages`, `act_{id}/advideos` |
 
 ## Setup
 
@@ -48,15 +50,16 @@ Replace `APP_URL` with your https address. Put the keys in `.env` and restart. T
 | Meta | `APP_URL/api/oauth/meta/callback` |
 | Google Ads | `APP_URL/api/oauth/google/callback` |
 | GA4 | `APP_URL/api/oauth/ga4/callback` |
+| Search Console | `APP_URL/api/oauth/search_console/callback` |
 
-For Shopify, `bash .devcontainer/connect-shopify.sh` shows what to enter, asks for the two keys and restarts the app.
+In a Codespace, `bash .devcontainer/connect.sh shopify` shows what to enter, asks for the keys and restarts the app. Use `meta`, `google`, `ai` or `email` in place of `shopify` for the others.
 
 Shopify webhooks need no setup. The app registers `APP_URL/api/webhooks/shopify` during an import when the address is public https. In a private Codespace they do not arrive, and the 3-hour schedule does the work.
 
 ## Known limits
 
-- **Shopify.** A public app listing also needs Shopify's three privacy webhooks, which are not built.
-- **Meta.** Purchases can arrive days later, so recent days are read again each time. Reach is never added across days. Images must be public addresses or already in the ad account.
+- **Shopify.** A public app listing needs Shopify's three privacy webhooks. The app answers them; you subscribe to them in the app's configuration, see [operations](docs/OPERATIONS.md).
+- **Meta.** Purchases can arrive days later, so recent days are read again each time. Reach is never added across days. Images are uploaded here (JPG or PNG, 30 MB) or given as a public address. Videos are uploaded here up to 100 MB; larger ones go through Ads Manager.
 - **Google Ads.** "Purchases" are the conversions marked primary in the account. If leads are included, the results mix them.
 - **Imported files.** Columns missing from a file stay "Not available". The app cannot fetch files on a schedule.
 

@@ -1,6 +1,6 @@
 # Database schema
 
-PostgreSQL 16, 72 tables plus the migration list. Migrations are in `db/migrations` and only go forward. This file is written by `npm run docs:schema`; do not edit it by hand.
+PostgreSQL 16, 78 tables plus the migration list. Migrations are in `db/migrations` and only go forward. This file is written by `npm run docs:schema`; do not edit it by hand.
 
 ## Rules
 
@@ -83,12 +83,14 @@ erDiagram
 | Table | Columns | Unique by | Points to |
 | --- | --- | --- | --- |
 | `organizations` | id, name*, plan, is_demo, billing_customer_id, billing_status, created_at, trial_ends_at | id | plans |
-| `users` | id, email*, name*, password_hash*, created_at, is_super_admin | email; id | nothing |
+| `users` | id, email*, name*, password_hash*, created_at, is_super_admin, totp_secret_enc, totp_enabled_at, totp_last_step, recovery_codes | email; id | nothing |
 | `roles` | name*, rank*, description* | name | nothing |
 | `role_permissions` | role*, permission* | role, permission | roles |
 | `memberships` | org_id*, user_id*, role*, created_at | org_id, user_id | organizations, roles, users |
 | `invitations` | id, org_id*, email*, role*, token_hash*, expires_at*, accepted_at, created_at | id; token_hash | organizations, roles |
 | `auth_sessions` | token_hash*, user_id*, org_id*, expires_at*, created_at | token_hash | organizations, users |
+| `password_resets` | token_hash*, user_id*, expires_at*, created_at | token_hash | users |
+| `login_challenges` | token_hash*, user_id*, org_id*, attempts, expires_at*, created_at | token_hash | organizations, users |
 | `plans` | key*, label*, sort*, brands*, integrations*, users*, ai_tokens*, storage_mb*, price_monthly, price_currency, trial_days, updated_at | key | nothing |
 | `brands` | id, org_id*, name*, website, currency, timezone, target_roas, target_cpa, daily_budget_cap, mode, automation_enabled, max_budget_change_pct, require_second_approver, guidelines, offers, reviews, personas, approved_domains, created_at | id; org_id, id; org_id, name | organizations |
 
@@ -111,6 +113,9 @@ erDiagram
 | `sync_logs` | id, org_id*, integration_id*, kind*, trigger*, since, until, status, records, error, detail, started_at, finished_at | id | integrations, organizations |
 | `webhook_deliveries` | external_id*, org_id*, integration_id*, topic*, status, error, created_at | external_id | integrations, organizations |
 | `import_files` | id, org_id*, brand_id*, kind*, filename*, sha256*, bytes*, status*, rows, since, until, mapping, error, created_by, created_at | id | users, brands |
+| `import_sources` | id, org_id*, brand_id*, kind*, name*, url_enc*, host*, mapping, every_hours, last_run_at, last_success_at, last_status, last_error, created_by, created_at | id | brands, users, organizations |
+| `media_uploads` | id, org_id*, brand_id*, integration_id*, kind*, external_id*, url, name*, bytes*, created_by, created_at | id; integration_id, kind, external_id | brands, users, integrations, organizations |
+| `privacy_requests` | id, org_id*, brand_id*, external_id*, topic*, customer_hash*, held, status, due_on, done_at, created_at | brand_id, external_id; id | brands, organizations |
 | `raw_records` | org_id*, integration_id*, kind*, external_id*, payload*, fetched_at | integration_id, kind, external_id | integrations, organizations |
 
 ### Advertising
@@ -152,6 +157,7 @@ erDiagram
 | `experiments` | id, org_id*, brand_id*, name*, url, hypothesis*, change, metric, status, starts_on, ends_on, result, created_by, created_at, updated_at, deleted_at | id | users, brands |
 | `seo_keywords` | id, org_id*, brand_id*, keyword*, intent, cluster, target_url, volume, volume_source, priority, status, created_by, created_at, updated_at, deleted_at | id | users, brands |
 | `search_performance` | org_id*, brand_id*, date*, query*, page, clicks*, impressions*, position | brand_id, date, query, page | brands |
+| `item_performance` | org_id*, brand_id*, date*, item_id*, item_name*, viewed, added, purchased, revenue | brand_id, date, item_id, item_name | brands, organizations |
 | `content_items` | id, org_id*, brand_id*, title*, kind, stage, keyword, answer, brief, url, owner_id, due_on, created_by, created_at, updated_at, deleted_at | id | users, brands |
 
 ### Money

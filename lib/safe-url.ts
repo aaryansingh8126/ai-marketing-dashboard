@@ -1,3 +1,4 @@
+import { AppError } from "./errors";
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import http from "node:http";
@@ -59,4 +60,26 @@ export async function fetchPage(url: string, hops = 5): Promise<Page> {
   });
   if (r.status >= 300 && r.status < 400 && r.location) { if (!hops) throw new Error("Too many redirects"); return { ...(await fetchPage(new URL(r.location, u).href, hops - 1)), ms: Date.now() - t0 }; }
   return r;
+}
+
+const FILE_MAX = 20_000_000;
+/** Reads one file from a public https address, with the same address checks. Error texts never repeat the address, which may hold a key. */
+export async function fetchFile(url: string, hops = 5): Promise<Buffer> {
+  const bad = (m: string) => new AppError(m, 422); let u: URL; try { u = new URL(url); } catch { throw bad("That is not a valid web address."); }
+  if (u.protocol !== "https:") throw bad("The address must start with https://"); if (u.username || u.password) throw bad("Leave the login out of the address. Use a link that opens without one.");
+  if (process.env.FILE_FETCH_MOCK !== undefined && process.env.NODE_ENV === "test") return Buffer.from(process.env.FILE_FETCH_MOCK);
+  const host = u.hostname.replace(/^\[|\]$/g, ""), addrs = isIP(host) ? [{ address: host, family: isIP(host) }] : await lookup(host, { all: true }).catch(() => { throw bad("The website address was not found."); });
+  if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) throw bad("This address is not on the public internet.");
+  const a = addrs[0], r = await new Promise<{ status: number; location?: string; type: string; body: Buffer }>((ok, no) => {
+    const req = https.get(u, { timeout: 20_000, headers: { "User-Agent": "Mozilla/5.0 (compatible; GrowthOS file import)", "Accept-Encoding": "identity" }, lookup: ((_h: string, o: any, cb: any) => (o?.all ? cb(null, [a]) : cb(null, a.address, a.family))) as any }, (m) => {
+      const chunks: Buffer[] = [], status = m.statusCode ?? 0, end = () => ok({ status, location: m.headers.location, type: m.headers["content-type"] ?? "", body: Buffer.concat(chunks) }); let n = 0;
+      if (status !== 200) { end(); m.destroy(); return; }
+      m.on("data", (b: Buffer) => { n += b.length; if (n > FILE_MAX) { no(bad("The file is over 20 MB.")); m.destroy(); } else chunks.push(b); }); m.on("end", end); m.on("error", no);
+    });
+    const kill = setTimeout(() => req.destroy(new Error("timeout")), 90_000); req.on("close", () => clearTimeout(kill)); req.on("timeout", () => req.destroy(new Error("timeout"))); req.on("error", no);
+  }).catch((e) => { throw e instanceof AppError ? e : bad(/timeout/.test(e.message) ? "The website took too long to answer." : "The website could not be reached."); });
+  if (r.status >= 300 && r.status < 400 && r.location) { if (!hops) throw bad("The address redirects too many times."); return fetchFile(new URL(r.location, u).href, hops - 1); }
+  if (r.status !== 200) throw bad(`The website answered with HTTP ${r.status}${[401, 403].includes(r.status) ? ". The link has to open without signing in" : ""}.`);
+  if (/html/i.test(r.type) || /^\s*<(!doctype|html)/i.test(r.body.subarray(0, 200).toString("utf8"))) throw bad("This address opens a web page, not a file. For Google Sheets use File → Share → Publish to web, choose the sheet and CSV, and paste that link.");
+  if (!r.body.length) throw bad("The file is empty."); return r.body;
 }

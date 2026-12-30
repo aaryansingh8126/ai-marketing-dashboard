@@ -1,18 +1,21 @@
 import { z } from "zod";
 import { audit, withOrg, withSystem, type Q, type Row } from "../db";
 import { encrypt, hashPassword, sha256, token, verifyPassword } from "../crypto";
-import { createSession, destroySession, type Session } from "../auth";
+import { createSession, destroySession, endOtherSessions, type Session } from "../auth";
 import { canGrant, INVITABLE, type Permission, type Role } from "../roles";
 import { AppError } from "../errors";
 import { assertLimit, usage } from "../plans";
 import { credentials } from "../sync";
-import { enqueueSync, JOBS, saveReport } from "../jobs";
-import { importCsv, IMPORTS, template, xlsxToCsv } from "../import";
-import { createHash } from "node:crypto";
+import { enqueueSync, JOBS, saveReport, redis } from "../jobs";
+import { IMPORTS, template } from "../import";
+import { addSource, importFile, runSource } from "../file-import";
+import { MAX_VIDEO, uploadMedia, videoStatus } from "../media";
+import { deleteConnection } from "../connection-data";
+import { beginTwoFactor, changePassword, confirmTwoFactor, EMAIL_OK, finishChallenge, resetPassword, sendReset, startChallenge, stopTwoFactor } from "../account";
 import { applyTemplate, TEMPLATES } from "../brand-templates";
 import { growthRoutes } from "./growth-routes";
 import { resolveRange } from "../metrics/range";
-import { campaignRows, dailySeries, funnelStages, kpis, orderChannels, productRows } from "../metrics/queries";
+import { campaignRows, dailySeries, funnelStages, kpis, itemRows, orderChannels, productRows } from "../metrics/queries";
 import { loadContext } from "../engines/common";
 import { runAudit } from "../engines/audit";
 import { findLeaks } from "../engines/leaks";
@@ -30,7 +33,7 @@ import { deliver, sendMail } from "../notify";
 import { env } from "../env";
 
 export interface C { s: Session; body: any; params: Record<string, string>; query: URLSearchParams; actor: Actor; q: <T>(fn: (q: Q) => Promise<T>) => Promise<T>; ip: string }
-export interface Route { m: string; p: string; role: Permission | "public"; doc: string; body?: z.ZodType; limit?: [number, number]; ai?: boolean; h: (c: C) => Promise<unknown> }
+export interface Route { m: string; p: string; role: Permission | "public"; doc: string; body?: z.ZodType; limit?: [number, number]; ai?: boolean; /** The body is a file of at most this many bytes, not JSON. */ raw?: number; h: (c: C) => Promise<unknown> }
 const uuid = z.string().uuid(), pw = z.string().min(10, "Use at least 10 characters").max(200), email = z.string().trim().toLowerCase().email();
 const R: Route[] = [];
 const route = (m: string, p: string, role: Route["role"], doc: string, h: Route["h"], body?: z.ZodType, o: Partial<Route> = {}) => R.push({ m, p, role, doc, h, body, ...o });
@@ -57,8 +60,15 @@ route("POST", "auth/login", "public", "Sign in", async ({ body: b }) => {
   const u = await withSystem((q) => q.one("select u.*,(select org_id from memberships m where m.user_id=u.id order by created_at limit 1) org_id from users u where email=$1", [b.email]));
   const ok = await verifyPassword(b.password, u?.password_hash ?? (await DUMMY)); // same work for unknown emails, so timing reveals nothing
   if (!u || !ok) throw new AppError("Wrong email or password.", 401); if (!u.org_id) throw new AppError("This account is not in any organization.", 403);
+  if (u.totp_enabled_at) return startChallenge(u.id, u.org_id);
   await createSession(u.id, u.org_id); return { ok: true };
 }, z.object({ email, password: z.string().max(200) }), { limit: [10, 900] });
+route("POST", "auth/two-factor", "public", "Second step of signing in: a code from the authenticator app, or a recovery code", async ({ body: b }) => { const r = await finishChallenge(b.challenge, b.code); await createSession(r.userId, r.orgId); const u = await withSystem((q) => q.one("select email from users where id=$1", [r.userId])); await redis().del(`rl:auth/login:${u!.email}`); return { ok: true }; }, z.object({ challenge: z.string().max(200), code: z.string().max(40) }), { limit: [20, 900] });
+route("POST", "auth/forgot", "public", "Email a link to choose a new password. The answer is the same whether or not the address has an account", async ({ body: b }) => {
+  if (!EMAIL_OK()) throw new AppError("This server cannot send email yet. Ask the person who runs it for a reset link.", 503);
+  void sendReset(b.email).catch((e) => console.error("reset email failed:", (e as Error).message)); return { ok: true }; // not awaited, so the answer time says nothing either
+}, z.object({ email }), { limit: [5, 3600] });
+route("POST", "auth/reset", "public", "Choose a new password with the emailed link. Every device is signed out", async ({ body: b }) => { await resetPassword(b.token, b.password); return { ok: true }; }, z.object({ token: z.string().max(200), password: pw }), { limit: [10, 900] });
 route("POST", "auth/logout", "read", "Sign out", async () => { await destroySession(); return { ok: true }; });
 route("POST", "auth/accept-invite", "public", "Join an organization with an invitation token", async ({ body: b }) => {
   const r = await withSystem(async (q) => {
@@ -66,12 +76,19 @@ route("POST", "auth/accept-invite", "public", "Join an organization with an invi
     let u = await q.one("select * from users where email=$1", [i.email]);
     if (u) { if (!(await verifyPassword(b.password, u.password_hash))) throw new AppError("You already have an account. Enter its password.", 401); }
     else u = await q.one("insert into users(email,name,password_hash) values($1,$2,$3) returning *", [i.email, b.name || i.email, await hashPassword(pw.parse(b.password))]);
-    await q("insert into memberships(org_id,user_id,role) values($1,$2,$3) on conflict do nothing", [i.org_id, u!.id, i.role]); await q("update invitations set accepted_at=now() where id=$1", [i.id]); return { u: u!.id, o: i.org_id };
+    await q("insert into memberships(org_id,user_id,role) values($1,$2,$3) on conflict do nothing", [i.org_id, u!.id, i.role]); await q("update invitations set accepted_at=now() where id=$1", [i.id]); return { u: u!.id, o: i.org_id, second: !!u!.totp_enabled_at };
   });
+  if (r.second) return startChallenge(r.u, r.o);
   await createSession(r.u, r.o); return { ok: true };
 }, z.object({ token: z.string().max(200), name: z.string().max(100).default(""), password: z.string().max(200) }), { limit: [10, 900] });
 route("GET", "me", "read", "Current user, organizations and plan usage", async (c) => ({ user: c.s, organizations: await withSystem((q) => q("select o.id,o.name,m.role from memberships m join organizations o on o.id=m.org_id where m.user_id=$1", [c.s.userId])), usage: await c.q(usage) }));
 route("POST", "me/switch-organization", "read", "Switch to another organization you belong to", async (c) => { if (!(await withSystem((q) => q.one("select 1 from memberships where org_id=$1 and user_id=$2", [c.body.orgId, c.s.userId])))) throw new AppError("Organization not found", 404); await destroySession(); await createSession(c.s.userId, c.body.orgId); return { ok: true }; }, z.object({ orgId: uuid }));
+
+const ownAccount = (c: C) => { if (c.s.isDemo) throw new AppError("The demo account is shared, so its sign-in cannot be changed.", 409); };
+route("POST", "me/password", "read", "Change your password. Your other devices are signed out", async (c) => { ownAccount(c); await changePassword(c.s.userId, c.body.current, c.body.password); await endOtherSessions(c.s.userId); await c.q((q) => log(q, c, "account.password_changed")); return { ok: true }; }, z.object({ current: z.string().max(200), password: pw }), { limit: [20, 900] });
+route("POST", "me/two-factor/start", "read", "Begin two-factor setup. Returns the key and a QR code; nothing changes until it is confirmed", async (c) => { ownAccount(c); return beginTwoFactor(c.s.userId, c.body.password); }, z.object({ password: z.string().max(200) }), { limit: [20, 900] });
+route("POST", "me/two-factor/confirm", "read", "Turn two-factor on with a first code. Returns ten recovery codes, shown only once", async (c) => { ownAccount(c); const r = await confirmTwoFactor(c.s.userId, c.body.code); await endOtherSessions(c.s.userId); await c.q((q) => log(q, c, "account.two_factor_on")); return r; }, z.object({ code: z.string().max(20) }), { limit: [20, 900] });
+route("POST", "me/two-factor/off", "read", "Turn two-factor off. Needs the password and a code", async (c) => { ownAccount(c); await stopTwoFactor(c.s.userId, c.body.password, c.body.code); await endOtherSessions(c.s.userId); await c.q((q) => log(q, c, "account.two_factor_off")); return { ok: true }; }, z.object({ password: z.string().max(200), code: z.string().max(40) }), { limit: [10, 900] });
 
 // --- Team ---------------------------------------------------------------------------
 route("POST", "invitations", "manage", "Invite a teammate. Returns a link; also emailed when SMTP is configured", async (c) => {
@@ -113,6 +130,7 @@ route("POST", "integrations/:id/select-account", "connect", "Choose the ad accou
     const i = await q.one("select i.*,b.currency bc from integrations i join brands b on b.id=i.brand_id where i.id=$1", [c.params.id]); const a = i?.config.accounts?.find((x: Row) => x.id === c.body.accountId); if (!i || !a) throw new AppError("Account not found", 404);
     if (a.currency && a.currency !== i.bc && !c.body.fxRate) throw new AppError(`This account uses ${a.currency} and the brand reports in ${i.bc}. Enter how many ${i.bc} equal 1 ${a.currency}.`, 422, { needsFx: true });
     if (await q.one("select 1 from integrations where brand_id=$1 and platform=$2 and external_account_id=$3 and id<>$4", [i.brand_id, i.platform, a.id, i.id])) throw new AppError("This account is already connected.", 409);
+    if (["ga4", "search_console"].includes(i.platform) && (await q.one("select 1 from integrations where brand_id=$1 and platform=$2 and method='oauth' and status in ('connected','error','reauth_required') and id<>$3", [i.brand_id, i.platform, i.id]))) throw new AppError("This brand already has one connected. A second one would count the same visits twice. Disconnect the first one.", 409);
     if (i.platform !== "ga4" && (await q.one("select 1 from ad_accounts where brand_id=$1 and platform=$2 and external_id='csv'", [i.brand_id, i.platform]))) throw new AppError("Imported CSV data exists for this platform. Delete it under Data sources first, so spend is not counted twice.", 409);
     await q("update integrations set external_account_id=$2,account_name=$3,status='connected',config=$4 where id=$1", [i.id, a.id, a.name, JSON.stringify({ account: a, fx_rate: c.body.fxRate ?? null })]); await log(q, c, "integration.connected", "integration", i.id, { platform: i.platform, account: a.name });
   });
@@ -122,24 +140,28 @@ route("POST", "integrations/:id/sync", "data", "Refresh now. Pass backfillDays t
 route("GET", "integrations/:id/logs", "read", "Sync history with errors and warnings", (c) => c.q((q) => q("select * from sync_logs where integration_id=$1 order by id desc limit 50", [c.params.id])));
 route("DELETE", "integrations/:id", "connect", "Disconnect. Deletes saved access; add ?data=1 to delete imported data for this connection", (c) => c.q(async (q) => {
   const i = await q.one("select * from integrations where id=$1", [c.params.id]); if (!i) throw new AppError("Integration not found", 404);
-  if (c.query.get("data") === "1") {
-    if (["meta", "google", "blinkit"].includes(i.platform)) { await q("delete from ad_accounts where brand_id=$1 and platform=$2 and external_id=$3", [i.brand_id, i.platform, i.external_account_id]); await q("delete from creatives c where brand_id=$1 and platform=$2 and not exists(select 1 from ads a where a.creative_id=c.id)", [i.brand_id, i.platform]); if (i.platform === "blinkit") await q("delete from marketplace_sales where brand_id=$1 and channel='blinkit'", [i.brand_id]); }
-    else if (i.platform === "ga4") { await q("delete from sessions where brand_id=$1", [i.brand_id]); await q("delete from funnel_events where brand_id=$1 and source='ga4'", [i.brand_id]); }
-    else for (const t of ["orders", "customers", "abandoned_checkouts", "product_catalog"]) await q(`delete from ${t} where brand_id=$1`, [i.brand_id]);
-    await q("delete from integrations where id=$1", [i.id]);
+  if (c.query.get("data") === "1") { await deleteConnection(q, i);
   } else await q("update integrations set status='disconnected',credentials_enc=null,token_expires_at=null where id=$1", [i.id]);
   await log(q, c, "integration.disconnected", "integration", i.id, { platform: i.platform, deletedData: c.query.get("data") === "1" }); return { ok: true };
 }));
 route("GET", "integrations/:id/publish-options", "campaigns", "Pages and pixels available for new Meta campaigns", async (c) => { const { creds, integration } = await credentials(c.s.orgId, c.params.id); if (integration.platform !== "meta") return { pages: [], pixels: [] }; return metaPublishOptions(creds.accessToken, integration.config.account.id); });
 route("GET", "imports/:kind/template", "read", "Download a CSV template", async (c) => { if (!IMPORTS[c.params.kind]) throw new AppError("Unknown import type", 404); return file(template(c.params.kind), "text/csv; charset=utf-8", `${c.params.kind}_template.csv`); });
 route("POST", "brands/:id/imports/:kind", "data", "Import a CSV (csv) or Excel file (xlsx, base64). All-or-nothing; re-importing replaces the same dates. mapping matches our columns to the file's headers; force imports a file that was imported before", async (c) => {
-  const { kind } = c.params, x = c.body; if (!Object.hasOwn(IMPORTS, kind)) throw new AppError("Unknown import type", 404); if (c.s.isDemo) throw new AppError("Demo workspace: create your own organization to import data.", 409);
-  if (!x.csv === !x.xlsx) throw new AppError("Send either csv or xlsx.", 422); await c.q((q) => brandOf(q, c.params.id));
-  const raw = x.xlsx ? Buffer.from(x.xlsx, "base64") : Buffer.from(x.csv), hash = createHash("sha256").update(raw).digest("hex"), note = (q: Q, status: string, r: Row) => q("insert into import_files(org_id,brand_id,kind,filename,sha256,bytes,status,rows,since,until,mapping,error,created_by) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)", [q.orgId, c.params.id, kind, x.filename, hash, raw.length, status, r.rows ?? null, r.from ?? null, r.to ?? null, x.mapping ? JSON.stringify(x.mapping) : null, r.error ?? null, c.s.userId]);
-  await c.q(async (q) => { await assertLimit(q, "storageMb"); const d = x.force ? null : await q.one("select created_at from import_files where brand_id=$1 and kind=$2 and sha256=$3 and status='imported' order by created_at desc limit 1", [c.params.id, kind, hash]); if (d) throw new AppError(`This exact file was already imported on ${d.created_at.toISOString().slice(0, 10)}. Importing it again would change nothing.`, 409, { duplicate: true }); });
-  try { const text = x.xlsx ? await xlsxToCsv(raw) : x.csv; return await c.q(async (q) => { const r = await importCsv(q, await brandOf(q, c.params.id), kind, text, c.s, x.mapping); await note(q, "imported", r); return r; }); }
-  catch (e) { if (e instanceof AppError) await c.q((q) => note(q, "rejected", { error: e.message.slice(0, 1000) })); throw e; }
+  const x = c.body; if (c.s.isDemo) throw new AppError("Demo workspace: create your own organization to import data.", 409); if (!x.csv === !x.xlsx) throw new AppError("Send either csv or xlsx.", 422); await c.q((q) => brandOf(q, c.params.id));
+  return importFile(c.s.orgId, c.params.id, c.params.kind, x.xlsx ? Buffer.from(x.xlsx, "base64") : Buffer.from(x.csv), { filename: x.filename, mapping: x.mapping, force: x.force, who: c.s });
 }, z.object({ csv: z.string().min(1).max(20_000_000).optional(), xlsx: z.string().min(1).max(14_000_000).optional(), filename: z.string().max(300).default("file"), mapping: z.record(z.string().max(50), z.string().max(200)).optional(), force: z.boolean().optional() }));
+
+const MAPPING = z.record(z.string().max(50), z.string().max(200)).optional();
+route("GET", "brands/:id/import-sources", "read", "Files read from a web address on a schedule. The address itself is never returned, only its website", (c) => c.q(async (q) => { await brandOf(q, c.params.id); return q("select id,kind,name,host,every_hours,last_run_at,last_success_at,last_status,last_error from import_sources where brand_id=$1 order by created_at", [c.params.id]); }));
+route("POST", "brands/:id/import-sources", "data", "Read a CSV or Excel file from a public https address every day (24) or week (168). It is read once now, and saved only if that works", async (c) => { if (c.s.isDemo) throw new AppError("Demo workspace: create your own organization to import data.", 409); await c.q((q) => brandOf(q, c.params.id)); return addSource(c.s.orgId, c.params.id, c.body, c.s); },
+  z.object({ kind: z.string().refine((k) => Object.hasOwn(IMPORTS, k), "Unknown import type"), name: z.string().trim().min(1).max(100), url: z.string().trim().max(4000), mapping: MAPPING, everyHours: z.union([z.literal(24), z.literal(168)]).default(24) }), { limit: [30, 3600] });
+route("POST", "import-sources/:id/run", "data", "Read the file now", async (c) => { if (c.s.isDemo) throw new AppError("Demo workspace: there is nothing to import.", 409); const r = await runSource(c.s.orgId, c.params.id); if (r.status === "gone") throw new AppError("Not found", 404); if (r.status === "failed") throw new AppError(r.error!, 422); return r; }, undefined, { limit: [30, 3600] });
+route("DELETE", "import-sources/:id", "data", "Stop reading a file. Data already imported stays", (c) => c.q(async (q) => { const r = await q.one("delete from import_sources where id=$1 returning name,host", [c.params.id]); if (!r) throw new AppError("Not found", 404); await log(q, c, "import_source.removed", "import_source", c.params.id, r); return { ok: true }; }));
+route("GET", "privacy-requests", "connect", "Requests from Shopify to see or erase a customer's data", (c) => c.q((q) => q("select r.id,r.topic,r.status,r.held,r.due_on::text,r.done_at,r.created_at,b.name brand from privacy_requests r join brands b on b.id=r.brand_id order by r.created_at desc limit 200")));
+route("POST", "privacy-requests/:id/done", "connect", "Mark a data request as answered. The copy of the customer number kept for it is deleted", (c) => c.q(async (q) => { const r = await q.one("update privacy_requests set status='done',done_at=now(),held=held-'customer' where id=$1 and status='open' returning id", [c.params.id]); if (!r) throw new AppError("Not found", 404); await log(q, c, "privacy.request_answered", "privacy_request", r.id); return { ok: true }; }));
+route("POST", "integrations/:id/media", "campaigns", "Upload one image or video to the Meta ad account's library. Send the file itself as the body, with its name in ?name=. Refused in Analysis Only mode", (c) => uploadMedia(c.s.orgId, c.params.id, c.body, c.query.get("name") ?? "", c.s), undefined, { limit: [60, 3600], raw: MAX_VIDEO });
+route("GET", "integrations/:id/media", "read", "Files uploaded from here to this ad account", (c) => c.q((q) => q("select kind,external_id id,url,name,bytes,created_at from media_uploads where integration_id=$1 order by created_at desc limit 60", [c.params.id])));
+route("GET", "integrations/:id/media/:video", "campaigns", "Whether Meta has finished preparing a video, and its thumbnail", (c) => videoStatus(c.s.orgId, c.params.id, c.params.video));
 
 // --- Analytics ------------------------------------------------------------------------
 const read = (p: string, doc: string, h: (q: Q, b: Row, r: ReturnType<typeof resolveRange>) => Promise<unknown>) => route("GET", `brands/:id/${p}`, "read", `${doc}. Query: range=today|yesterday|3d|7d|14d|30d|60d|90d|month|lastmonth|custom, from, to`, (c) => c.q(async (q) => { const b = await brandOf(q, c.params.id), r = rangeOf(c, b); return { range: r, data: await h(q, b, r) }; }));
@@ -150,6 +172,7 @@ read("leaks", "Ranked leaks across ads, site, checkout and tracking", async (q, 
 read("funnel", "Funnel stages", async (q, b, r) => { const c = await loadContext(q, b, r); return funnelStages(c.funnel, c.prevFunnel); });
 read("budget-plan", "Budget recommendations", async (q, b, r) => budgetPlan(q, await loadContext(q, b, r)));
 read("creatives", "Creative rankings and patterns", async (q, b, r) => { const c = await loadContext(q, b, r); return { ...creativeLists(c.ads, c, await fatigued(q, b, r.until)), patterns: patterns(c.ads) }; });
+read("product-interest", "Product views, carts and purchases that Google Analytics recorded", (q, b, r) => itemRows(q, b.id, r));
 read("products", "Product sales and profit", (q, b, r) => productRows(q, b.id, r));
 route("GET", "brands/:id/export/:what", "export", "CSV download of orders, campaigns or products for the period", (c) => c.q(async (q) => {
   const b = await brandOf(q, c.params.id), r = rangeOf(c, b), w = c.params.what;

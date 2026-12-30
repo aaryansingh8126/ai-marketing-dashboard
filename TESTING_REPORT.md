@@ -1,12 +1,12 @@
 # Testing report
 
-Last full run: 30 December 2026, 80 of 80 passed.
+Last full run: 30 December 2026, 96 of 96 passed.
 
 | Suite | Tests | Covers |
 | --- | --- | --- |
-| `tests/unit.test.ts` | 23 | Formulas, date ranges, budget, creative and automation rules, link safety, encryption, CSV safety |
-| `tests/integration.test.ts` | 38 | Imports, Shopify reconciliation, separation of organizations, approvals, guardrails, publishing, AI flow, reports, store, checkout, offers, scenarios, full audit, workflows, page check, Excel files, brand templates, banned claims |
-| `tests/http.test.ts` | 19 | The production build and the worker: every route's role, foreign origins, sign-in limits, OAuth for all four platforms, approval before sending, downloads, records, creative approval, webhooks, plan editing |
+| `tests/unit.test.ts` | 27 | Two-factor codes against the published examples, formulas, date ranges, budget, creative and automation rules, link safety, encryption, CSV safety |
+| `tests/integration.test.ts` | 44 | Search Console, product interest, scheduled files, uploads, privacy requests, imports, Shopify reconciliation, separation of organizations, approvals, guardrails, publishing, AI flow, reports, store, checkout, offers, scenarios, full audit, workflows, page check, Excel files, brand templates, banned claims |
+| `tests/http.test.ts` | 25 | The production build and the worker: password reset, two-factor sign-in, uploads, every route's role, foreign origins, sign-in limits, OAuth for all five platforms, approval before sending, downloads, records, creative approval, webhooks, plan editing |
 
 Platforms are replaced by local stand-ins in `tests/mock-platforms.ts`. They record every write, so tests check exactly what would be sent. **No test calls a real ad account, store or AI model.**
 
@@ -45,9 +45,10 @@ Without those variables the database suites are skipped.
 | Can a retry create a second campaign? | No. Tested |
 | Can automation go over its limits? | No. Tested |
 | Do totals match a real Shopify store? | **Not known yet.** Needs a real store |
+| Do reset emails arrive? | **Not known yet.** Tested with a local mail server only |
 | Are AI answers good? | **Not known yet.** Needs a key |
 
-In the browser, every screen was opened on desktop and phone width, and these flows were clicked through with a new account: sign-up, brand template, import with column matching, duplicate file, tasks, test matrix, copy warning, offer, automation, full audit, agent, brand memory, page check, "Jump to".
+In the browser, every screen was opened on desktop and phone width, and these flows were clicked through with a new account: sign-up, brand template, import with column matching, duplicate file, tasks, test matrix, copy warning, offer, automation, full audit, agent, brand memory, page check, "Jump to", two-factor setup and sign-in, password change, a refused file address.
 
 ## Shopify reconciliation
 

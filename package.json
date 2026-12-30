@@ -1,6 +1,6 @@
 {
   "name": "growth-os",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -13,6 +13,7 @@
     "worker": "tsx worker/index.ts",
     "migrate": "tsx scripts/migrate.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
+    "recover": "tsx scripts/account-recovery.ts",
     "operator": "tsx scripts/set-operator.ts",
     "docs:api": "tsx scripts/gen-api-docs.ts",
     "docs:schema": "tsx scripts/gen-schema-doc.ts",
@@ -33,6 +34,7 @@
     "nodemailer": "^11.4.1",
     "pdfkit": "^0.21.0",
     "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "recharts": "^3.11.3",
@@ -45,6 +47,7 @@
     "@types/nodemailer": "^8.0.2",
     "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "tailwindcss": "^4.3.5",

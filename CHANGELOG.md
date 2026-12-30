@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0: Safer sign-in, more data (December 2026)
+
+**New**
+
+- Password reset by email, password change, and two-factor sign-in with recovery codes
+- Direct Google Search Console connection
+- Files read from a web address every day or week, for example a published Google Sheet
+- Image and video upload to the Meta ad library from the campaign builder
+- Product views, carts and purchases from Google Analytics 4, with a "Many views, few carts" list
+- Answers to Shopify's three customer privacy webhooks
+- One command that asks for each platform's keys: `bash .devcontainer/connect.sh`
+
+**Changed**
+
+- Changing or resetting a password signs out your other devices
+- A brand can have one Google Analytics and one Search Console connection, so visits are not counted twice
+- Uploading the same file as last time is still stopped, but an older version can be imported again
+
+**Updating.** The new database tables are added on the next start. Reconnect nothing. If you use Google, add the redirect address `APP_URL/api/oauth/search_console/callback`.
+
 ## 0.2.0: Growth OS (December 2026)
 
 **New**

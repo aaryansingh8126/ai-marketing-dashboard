@@ -21,6 +21,8 @@ export async function destroySession() {
   if (t) await withSystem((q) => q("delete from auth_sessions where token_hash=$1", [sha256(t)]));
   jar.delete(COOKIE);
 }
+/** After a password or two-factor change: every other device has to sign in again. */
+export async function endOtherSessions(userId: string) { const t = (await cookies()).get(COOKIE)?.value ?? ""; await withSystem((q) => q("delete from auth_sessions where user_id=$1 and token_hash<>$2", [userId, sha256(t)])); }
 export async function getSession(): Promise<Session | null> {
   const t = (await cookies()).get(COOKIE)?.value;
   if (!t) return null;

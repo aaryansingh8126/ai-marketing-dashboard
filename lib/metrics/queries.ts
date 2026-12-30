@@ -136,6 +136,10 @@ export const productRows = (q: Q, brandId: string, s: Span) => q(`with l as (${L
    (select sum(quantity) from (select distinct on (i.variant_id) i.quantity from inventory i join product_variants v on v.id=i.variant_id where v.product_id=p.id and v.tracked order by i.variant_id,i.date desc) z) stock
   from l left join product_catalog p on p.id=l.product_id group by p.id, coalesce(p.title,l.title) order by sum(l.net_sales) desc`, [brandId, s.since, s.until]);
 
+/** What Google Analytics saw per product, for all traffic. Kept apart from Shopify sales, which stay the truth for orders. */
+export const itemRows = (q: Q, brandId: string, s: Span) => q(`select item_id, max(item_name) title, sum(viewed) viewed, sum(added) added, sum(purchased) purchased, sum(revenue) revenue, sum(added)/nullif(sum(viewed),0) cart_rate, sum(purchased)/nullif(sum(added),0) buy_rate
+  from item_performance where brand_id=$1 and date between $2 and $3 group by item_id order by sum(viewed) desc limit 200`, [brandId, s.since, s.until]);
+
 export const FUNNEL = ["impressions", "clicks", "landing_page_views", "product_views", "add_to_cart", "checkout", "payment_attempt", "purchase"] as const;
 /**
  * Impressions/clicks/LPV come from ad platforms; product views to checkout from GA4 (all traffic);

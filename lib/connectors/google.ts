@@ -4,8 +4,8 @@ import { AppError } from "../errors";
 import { call } from "./http";
 import { emptyAdData, type Account, type AdData, type Creds, type Window } from "./types";
 
-const SCOPE = { google: "https://www.googleapis.com/auth/adwords", ga4: "https://www.googleapis.com/auth/analytics.readonly" };
-export function googleAuthUrl(kind: "google" | "ga4", state: string, redirect: string) {
+const SCOPE = { google: "https://www.googleapis.com/auth/adwords", ga4: "https://www.googleapis.com/auth/analytics.readonly", search_console: "https://www.googleapis.com/auth/webmasters.readonly" };
+export function googleAuthUrl(kind: keyof typeof SCOPE, state: string, redirect: string) {
   const e = env();
   if (!e.GOOGLE_CLIENT_ID || !e.GOOGLE_CLIENT_SECRET) throw new AppError("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured on the server.", 503);
   return `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: e.GOOGLE_CLIENT_ID, redirect_uri: redirect, state, response_type: "code", scope: SCOPE[kind], access_type: "offline", prompt: "consent" })}`;
@@ -162,5 +162,27 @@ export async function ga4Sync(creds: Creds, property: string, w: Window) {
       rows.push(...m.values());
     } catch (e) { if (dimension === "total" || (e as any).reauth) throw e; warnings.push(`${dimension} report unavailable: ${(e as Error).message}`); }
   }
-  return { rows, funnel, warnings };
+  // Product-level numbers can only be combined with product-level fields, so they are a report of their own.
+  const items: Row[] = [];
+  try { for (const r of await report(["itemId", "itemName"], ["itemsViewed", "itemsAddedToCart", "itemsPurchased", "itemRevenue"])) items.push({ date: r.date, item_id: r.dims[0], item_name: r.dims[1], viewed: r.m[0], added: r.m[1], purchased: r.m[2], revenue: r.m[3] }); }
+  catch (e) { if ((e as any).reauth) throw e; warnings.push(`Product report unavailable: ${(e as Error).message}`); }
+  return { rows, funnel, items, warnings };
+}
+
+// --- Search Console ----------------------------------------------------------------
+const gscErr = (b: any) => (b?.error ? { message: `Search Console: ${b.error.message ?? b.error}`, reauth: b.error.code === 401, retry: b.error.code === 429 } : null);
+export async function searchConsoleSites(t: string): Promise<Account[]> {
+  const r = await call(`${env().SEARCH_CONSOLE_URL}/webmasters/v3/sites`, { platform: "search_console", headers: { Authorization: `Bearer ${t}` }, parseError: gscErr });
+  return (r.siteEntry ?? []).filter((s: Row) => s.permissionLevel !== "siteUnverifiedUser").map((s: Row) => ({ id: s.siteUrl, name: s.siteUrl.replace(/^sc-domain:/, "").replace(/\/$/, "") + (s.siteUrl.startsWith("sc-domain:") ? " (whole domain)" : "") }));
+}
+const PAGE = 25_000;
+/** Searches by day, counted for the whole site, the same way as the Queries tab. Google leaves out rare searches for privacy, so these never add up to the site total. */
+export async function searchConsoleQueries(creds: Creds, site: string, w: Window) {
+  const rows: Row[] = [];
+  for (let startRow = 0; ; startRow += PAGE) {
+    const r = await call(`${env().SEARCH_CONSOLE_URL}/webmasters/v3/sites/${encodeURIComponent(site)}/searchAnalytics/query`, { platform: "search_console", method: "POST", idempotent: true, headers: { Authorization: `Bearer ${creds.accessToken}` }, parseError: gscErr,
+      body: { startDate: w.since, endDate: w.until, dimensions: ["date", "query"], type: "web", dataState: "final", rowLimit: PAGE, startRow } });
+    for (const x of r.rows ?? []) rows.push({ date: x.keys[0], query: String(x.keys[1]).slice(0, 500), page: "", clicks: x.clicks, impressions: x.impressions, position: x.position });
+    if ((r.rows?.length ?? 0) < PAGE) return rows;
+  }
 }

@@ -77,7 +77,7 @@ const group = (rows: Row[], key: (r: Row) => string) => { const m = new Map<stri
 const hash = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 32);
 
 /** All-or-nothing: any bad row rejects the file, so totals are never silently short. Re-importing a file replaces the same days. */
-export async function importCsv(q: Q, brand: Row, kind: string, text: string, user: { userId: string; email: string }, mapping?: Record<string, string>) {
+export async function importCsv(q: Q, brand: Row, kind: string, text: string, user: { userId: string | null; email: string }, mapping?: Record<string, string>) {
   const { rows, errors, missing } = readCsv(kind, text, mapping);
   if (errors.length) throw new AppError(`${errors.length} row(s) could not be read. Nothing was imported. ${errors.slice(0, 5).join("; ")}`, 422, errors.slice(0, 100));
   if (!rows.length) throw new AppError("The file has no data rows.", 422);
@@ -110,7 +110,7 @@ export async function importCsv(q: Q, brand: Row, kind: string, text: string, us
       customer: g[0].customer ? { external_id: `csv-${hash(g[0].customer.toLowerCase())}`, lifetime_orders: null } : null, items: g.map((r, n) => ({ external_id: String(n), sku: r.sku, title: r.title ?? "Unknown product", quantity: r.quantity ?? 1, refunded_quantity: 0, net_sales: (r.net_sales ?? 0) - (r.refunds ?? 0) })), attribution: g[0].source ? { channel: channel(g[0].source, g[0].medium), source: g[0].source, medium: g[0].medium, campaign: g[0].campaign, method: "csv" } : null }; }), "UTC");
   } else if (kind === "ga4") await upsert(q, "sessions", ["brand_id", "date", "dimension", "value"], rows.map((r) => ({ ...B, dimension: "total", value: "", ...r })));
   else if (kind === "product_costs") await upsert(q, "product_costs", ["brand_id", "sku", "channel", "effective_from"], rows.map((r) => ({ ...B, ...r, channel: r.channel?.toLowerCase() ?? null, effective_from: r.effective_from ?? "2000-01-01", ...Object.fromEntries(["packaging", "shipping", "gateway_pct", "marketplace_pct", "returns_pct"].map((k) => [k, r[k] ?? 0])) })));
-  else if (kind === "search_console") await upsert(q, "search_performance", ["brand_id", "date", "query", "page"], group(rows, (r) => r.date + "|" + r.query + "|" + (r.page ?? "")).map((g) => ({ ...B, date: g[0].date, query: g[0].query.slice(0, 500), page: g[0].page ?? "", clicks: sum(g, "clicks"), impressions: sum(g, "impressions"), position: g[0].position })));
+  else if (kind === "search_console") { if (await q.one("select 1 from integrations where brand_id=$1 and platform='search_console' and method='oauth' and last_success_at is not null", [brand.id])) throw new AppError("Search Console is already syncing. Importing a file as well would count clicks twice.", 409); await upsert(q, "search_performance", ["brand_id", "date", "query", "page"], group(rows, (r) => r.date + "|" + r.query + "|" + (r.page ?? "")).map((g) => ({ ...B, date: g[0].date, query: g[0].query.slice(0, 500), page: g[0].page ?? "", clicks: sum(g, "clicks"), impressions: sum(g, "impressions"), position: g[0].position }))); }
   else if (kind === "marketing_costs") await upsert(q, "marketing_costs", ["brand_id", "date", "category", "note"], group(rows, (r) => r.date + r.category + r.note).map((g) => ({ ...B, date: g[0].date, category: g[0].category, note: g[0].note ?? "", amount: sum(g, "amount") })));
 
   const platform = { blinkit_ads: "blinkit", blinkit_sales: "blinkit", meta_ads: "meta", google_ads: "google", orders: "shopify", ga4: "ga4" }[kind];

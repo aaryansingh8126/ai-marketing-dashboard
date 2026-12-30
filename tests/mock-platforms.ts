@@ -3,10 +3,10 @@ import type { AddressInfo } from "node:net";
 
 /** Minimal local stand-ins for the platform APIs. They record every write so tests can assert on exactly what would be sent. */
 export async function startMock() {
-  const log: { method: string; path: string; body: any }[] = [], state = { rateLimitOnce: false, metaAuthFail: false, failAdAt: 0, hangCampaign: false, googleReject: false, ads: 0, id: 1000, chat: 0, reply: null as unknown, topics: ["ORDERS_CREATE"] as string[] };
+  const log: { method: string; path: string; body: any }[] = [], state = { rateLimitOnce: false, metaAuthFail: false, failAdAt: 0, hangCampaign: false, googleReject: false, ads: 0, id: 1000, chat: 0, reply: null as unknown, topics: ["ORDERS_CREATE"] as string[], video: "ready" };
   const server = http.createServer(async (req, res) => {
     let raw = ""; for await (const c of req) raw += c;
-    const u = new URL(req.url!, "http://x"), p = u.pathname, body = raw ? (req.headers["content-type"]?.includes("urlencoded") ? Object.fromEntries(new URLSearchParams(raw)) : JSON.parse(raw)) : null;
+    const u = new URL(req.url!, "http://x"), p = u.pathname, body = raw ? (req.headers["content-type"]?.includes("urlencoded") ? Object.fromEntries(new URLSearchParams(raw)) : req.headers["content-type"]?.includes("multipart") ? { multipart: raw.length } : JSON.parse(raw)) : null;
     const send = (v: unknown, status = 200, h = {}) => { res.writeHead(status, { "Content-Type": "application/json", ...h }); res.end(JSON.stringify(v)); };
     if (req.method === "POST") log.push({ method: "POST", path: p, body });
     if (p.startsWith("/meta/")) {
@@ -25,8 +25,10 @@ export async function startMock() {
           return send({ data: [{ campaign_id: "c1", adset_id: "s1", ad_id: "a1", date_start: day, spend: "500.50", impressions: "1000", reach: "800", clicks: "30", inline_link_clicks: "20", _l: lvl,
             actions: [{ action_type: "purchase", value: "3" }, { action_type: "omni_purchase", value: "3" }, { action_type: "offsite_conversion.fb_pixel_purchase", value: "3" }, { action_type: "add_to_cart", value: "9" }], action_values: [{ action_type: "omni_purchase", value: "1500" }, { action_type: "purchase", value: "1500" }] }] });
         }
+        if (/^77\d+$/.test(e)) return send({ id: e, status: { video_status: state.video }, picture: "https://thumb.example/v.jpg" });
         return send({ id: e, status: "PAUSED" });
       }
+      if (e === "adimages") return send({ images: { bytes: { hash: "hash1", url: "https://img.example/1.png" } } }); if (e === "advideos") return send({ id: "7701" });
       if (body?.execution_options) return send({ success: true });
       if (e === "campaigns" && state.hangCampaign) return send({ error: { code: 2, message: "Service temporarily unavailable" } }, 500);
       if (e === "ads" && state.failAdAt && ++state.ads === state.failAdAt) return send({ error: { code: 100, message: "Invalid parameter" } }, 400);
@@ -44,6 +46,9 @@ export async function startMock() {
       return send([{ results }]);
     }
     if (p.endsWith("googleAds:mutate")) return state.googleReject ? send({ error: { message: "bad", details: [{ errors: [{ message: "Policy violation", errorCode: {} }] }] } }, 400) : send({ mutateOperationResponses: body.validateOnly ? [] : body.mutateOperations.map((o: any) => (o.campaignOperation ? { campaignResult: { resourceName: "customers/1/campaigns/555" } } : {})) });
+    if (p === "/gsc/webmasters/v3/sites") return send({ siteEntry: [{ siteUrl: "sc-domain:brand.in", permissionLevel: "siteOwner" }, { siteUrl: "https://not-mine.in/", permissionLevel: "siteUnverifiedUser" }] });
+    if (p.startsWith("/gsc/") && p.endsWith("/searchAnalytics/query")) { const d = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10); return send(d >= body.startDate && d <= body.endDate ? { rows: [{ keys: [d, "handmade soap"], clicks: 4, impressions: 90, ctr: 0.04, position: 6.5 }, { keys: [d, "brand soap"], clicks: 9, impressions: 20, ctr: 0.45, position: 1.2 }] } : {}); }
+    if (p.includes(":runReport") && body.dimensions.some((x: any) => x.name === "itemId")) return send({ rows: [{ dimensionValues: [body.dateRanges[0].endDate.replaceAll("-", ""), "shopify_IN_1_11", "Soap"].map((value) => ({ value })), metricValues: [70, 12, 3, 354].map((v) => ({ value: String(v) })) }], rowCount: 1 });
     if (p.includes(":runReport")) {
       const dims = body.dimensions.map((d: any) => d.name), day = body.dateRanges[0].endDate.replaceAll("-", ""), row = (d: string[], m: number[]) => ({ dimensionValues: [day, ...d].map((value) => ({ value })), metricValues: m.map((v) => ({ value: String(v) })) });
       const other = dims.slice(1).filter((d: string) => d !== "eventName").map(() => "x"), rows = dims.includes("eventName") ? [row([...other, "view_item"], [70]), row([...other, "add_to_cart"], [12]), row([...other, "begin_checkout"], [6])] : dims.includes("newVsReturning") ? [row(["returning"], [20])] : [row(other, [100, 60, 90, 3, 1500])];

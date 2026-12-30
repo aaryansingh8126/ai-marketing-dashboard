@@ -11,6 +11,7 @@ import { buildReport, reportSpan, type Kind } from "./reports";
 import { loadContext } from "./engines/common";
 import { budgetPlan } from "./engines/budget";
 import { resolveRange, todayIn } from "./metrics/range";
+import { runSource } from "./file-import";
 import { checkUrl } from "./safe-url";
 import { PlatformError } from "./connectors/http";
 
@@ -30,13 +31,17 @@ export const JOBS: Record<string, (d: Row) => Promise<unknown>> = {
       await queue().add("analyse", { orgId: b.org_id, brandId: b.id }, { ...OPTS, jobId: `analyse-${b.id}-${hour}` });
       if (Number(new Intl.DateTimeFormat("en-GB", { timeZone: b.timezone, hour: "2-digit", hour12: false }).format(new Date())) >= 6) await queue().add("daily", { orgId: b.org_id, brandId: b.id }, { ...OPTS, jobId: `daily-${b.id}-${todayIn(b.timezone)}` });
     }
-    await withSystem(async (q) => { await q("delete from auth_sessions where expires_at<now()"); await q("delete from oauth_states where expires_at<now()"); });
+    // A file that failed is tried again after 6 hours, not only the next day.
+    const files = await withSystem((q) => q("select s.org_id,s.id from import_sources s join organizations o on o.id=s.org_id where not o.is_demo and s.last_run_at<now()-(case when s.last_status='failed' then 6 else s.every_hours end)*interval '1 hour'"));
+    for (const f of files) await queue().add("file", { orgId: f.org_id, sourceId: f.id }, { removeOnComplete: 200, removeOnFail: 200, deduplication: { id: `file:${f.id}` } });
+    await withSystem(async (q) => { for (const t of ["password_resets", "login_challenges"]) await q(`delete from ${t} where expires_at<now()-interval '1 hour'`); await q("delete from auth_sessions where expires_at<now()"); await q("delete from oauth_states where expires_at<now()"); });
   },
   async sync({ orgId, integrationId, trigger, backfill }) {
     // Only temporary failures are worth another attempt.
     try { const r = await runSync(orgId, integrationId, trigger, backfill); const b = await withOrg(orgId, (q) => q.one("select brand_id from integrations where id=$1", [integrationId])); if (b && r.status === "success") await JOBS.analyse({ orgId, brandId: b.brand_id }); return r; }
     catch (e) { if (e instanceof PlatformError && (e.status === 0 || e.status >= 500 || e.status === 429)) throw e; console.error("sync failed", integrationId, (e as Error).message); return { status: "failed", error: (e as Error).message }; }
   },
+  file: ({ orgId, sourceId }) => runSource(orgId, sourceId),
   async analyse({ orgId, brandId }) {
     const { fresh, brand, demo } = await withOrg(orgId, async (q) => {
       const brand = (await q.one("select b.*,o.is_demo from brands b join organizations o on o.id=b.org_id where b.id=$1", [brandId]))!;

@@ -25,7 +25,9 @@ export async function validateSpec(q: Q, brand: Row, s: CampaignSpec, isDemo: bo
   if (s.platform === "meta") {
     add("Copy", s.ads.some((a) => !a.primaryText || !a.headline) && "Every ad needs primary text and a headline.", "Complete");
     add("Copy length", s.ads.some((a) => a.headline.length > 40 || a.primaryText.length > 500) && "Some headlines are over 40 or texts over 500 characters and may be cut off.", "Fits", "warning");
-    add("Creative asset", s.ads.some((a) => (a.videoId ? !a.imageUrl : !/^https:\/\//.test(a.imageUrl))) && "Every ad needs a public https image URL, or a Meta video ID with a thumbnail image URL.", "Every ad has an asset");
+    const hashes = [...new Set(s.ads.map((a) => a.imageHash).filter(Boolean))], known = hashes.length ? (await q("select external_id from media_uploads where integration_id=$1 and kind='image' and external_id=any($2)", [s.integrationId, hashes])).map((r) => r.external_id) : [];
+    if (hashes.length) add("Uploaded images", hashes.some((h) => !known.includes(h)) && "An image was uploaded to a different ad account. Upload it again for this one.", "Uploaded images are in this ad account");
+    add("Creative asset", s.ads.some((a) => (a.imageHash ? false : a.videoId ? !a.imageUrl : !/^https:\/\//.test(a.imageUrl))) && "Every ad needs a public https image URL, or a Meta video ID with a thumbnail image URL.", "Every ad has an asset");
     add("Facebook Page", !s.pageId && "Choose the Facebook Page the ads run from.", s.pageId);
     if (["Sales", "Leads"].includes(s.objective)) add("Pixel", !s.pixelId && "Choose a pixel, so Meta can optimize for this result.", s.pixelId);
     if (s.objective === "App promotion") add("Objective", "App campaigns need an app setup that this builder does not support yet. Create it in Ads Manager.", "");

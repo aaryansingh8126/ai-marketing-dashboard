@@ -32,6 +32,38 @@ Needs: nothing (public). Limit: 10 requests per 900 seconds
 | email | email | yes |
 | password | string | yes |
 
+## POST /auth/two-factor
+
+Second step of signing in: a code from the authenticator app, or a recovery code.
+
+Needs: nothing (public). Limit: 20 requests per 900 seconds
+
+| Field | Type | Required |
+| --- | --- | --- |
+| challenge | string | yes |
+| code | string | yes |
+
+## POST /auth/forgot
+
+Email a link to choose a new password. The answer is the same whether or not the address has an account.
+
+Needs: nothing (public). Limit: 5 requests per 3600 seconds
+
+| Field | Type | Required |
+| --- | --- | --- |
+| email | email | yes |
+
+## POST /auth/reset
+
+Choose a new password with the emailed link. Every device is signed out.
+
+Needs: nothing (public). Limit: 10 requests per 900 seconds
+
+| Field | Type | Required |
+| --- | --- | --- |
+| token | string | yes |
+| password | string | yes |
+
 ## POST /auth/logout
 
 Sign out.
@@ -65,6 +97,48 @@ Needs: the `read` permission (Viewer, Analyst, Finance Manager, Designer, Creati
 | Field | Type | Required |
 | --- | --- | --- |
 | orgId | uuid | yes |
+
+## POST /me/password
+
+Change your password. Your other devices are signed out.
+
+Needs: the `read` permission (Viewer, Analyst, Finance Manager, Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner). Limit: 20 requests per 900 seconds
+
+| Field | Type | Required |
+| --- | --- | --- |
+| current | string | yes |
+| password | string | yes |
+
+## POST /me/two-factor/start
+
+Begin two-factor setup. Returns the key and a QR code; nothing changes until it is confirmed.
+
+Needs: the `read` permission (Viewer, Analyst, Finance Manager, Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner). Limit: 20 requests per 900 seconds
+
+| Field | Type | Required |
+| --- | --- | --- |
+| password | string | yes |
+
+## POST /me/two-factor/confirm
+
+Turn two-factor on with a first code. Returns ten recovery codes, shown only once.
+
+Needs: the `read` permission (Viewer, Analyst, Finance Manager, Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner). Limit: 20 requests per 900 seconds
+
+| Field | Type | Required |
+| --- | --- | --- |
+| code | string | yes |
+
+## POST /me/two-factor/off
+
+Turn two-factor off. Needs the password and a code.
+
+Needs: the `read` permission (Viewer, Analyst, Finance Manager, Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner). Limit: 10 requests per 900 seconds
+
+| Field | Type | Required |
+| --- | --- | --- |
+| password | string | yes |
+| code | string | yes |
 
 ## POST /invitations
 
@@ -226,6 +300,68 @@ Needs: the `data` permission (Analyst, Finance Manager, Performance Marketer, Ma
 | mapping | object | no |
 | force | boolean | no |
 
+## GET /brands/:id/import-sources
+
+Files read from a web address on a schedule. The address itself is never returned, only its website.
+
+Needs: the `read` permission (Viewer, Analyst, Finance Manager, Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner)
+
+## POST /brands/:id/import-sources
+
+Read a CSV or Excel file from a public https address every day (24) or week (168). It is read once now, and saved only if that works.
+
+Needs: the `data` permission (Analyst, Finance Manager, Performance Marketer, Marketing Director, Organization Owner). Limit: 30 requests per 3600 seconds
+
+| Field | Type | Required |
+| --- | --- | --- |
+| kind | string | yes |
+| name | string | yes |
+| url | string | yes |
+| mapping | object | no |
+| everyHours | number or number | no |
+
+## POST /import-sources/:id/run
+
+Read the file now.
+
+Needs: the `data` permission (Analyst, Finance Manager, Performance Marketer, Marketing Director, Organization Owner). Limit: 30 requests per 3600 seconds
+
+## DELETE /import-sources/:id
+
+Stop reading a file. Data already imported stays.
+
+Needs: the `data` permission (Analyst, Finance Manager, Performance Marketer, Marketing Director, Organization Owner)
+
+## GET /privacy-requests
+
+Requests from Shopify to see or erase a customer's data.
+
+Needs: the `connect` permission (Marketing Director, Organization Owner)
+
+## POST /privacy-requests/:id/done
+
+Mark a data request as answered. The copy of the customer number kept for it is deleted.
+
+Needs: the `connect` permission (Marketing Director, Organization Owner)
+
+## POST /integrations/:id/media
+
+Upload one image or video to the Meta ad account's library. Send the file itself as the body, with its name in ?name=. Refused in Analysis Only mode.
+
+Needs: the `campaigns` permission (Performance Marketer, Marketing Director, Organization Owner). Limit: 60 requests per 3600 seconds
+
+## GET /integrations/:id/media
+
+Files uploaded from here to this ad account.
+
+Needs: the `read` permission (Viewer, Analyst, Finance Manager, Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner)
+
+## GET /integrations/:id/media/:video
+
+Whether Meta has finished preparing a video, and its thumbnail.
+
+Needs: the `campaigns` permission (Performance Marketer, Marketing Director, Organization Owner)
+
 ## GET /brands/:id/overview
 
 KPIs for the period and the previous one. Query: range=today|yesterday|3d|7d|14d|30d|60d|90d|month|lastmonth|custom, from, to.
@@ -265,6 +401,12 @@ Needs: the `read` permission (Viewer, Analyst, Finance Manager, Designer, Creati
 ## GET /brands/:id/creatives
 
 Creative rankings and patterns. Query: range=today|yesterday|3d|7d|14d|30d|60d|90d|month|lastmonth|custom, from, to.
+
+Needs: the `read` permission (Viewer, Analyst, Finance Manager, Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner)
+
+## GET /brands/:id/product-interest
+
+Product views, carts and purchases that Google Analytics recorded. Query: range=today|yesterday|3d|7d|14d|30d|60d|90d|month|lastmonth|custom, from, to.
 
 Needs: the `read` permission (Viewer, Analyst, Finance Manager, Designer, Creative Strategist, Performance Marketer, Marketing Director, Organization Owner)
 
