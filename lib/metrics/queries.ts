@@ -83,8 +83,8 @@ export async function kpis(q: Q, brandId: string, s: Span) {
     grossSales: has.shop ? o.gross_sales : null, discounts: o.discounts, refunds: o.refunds, taxes: o.taxes, shipping: o.shipping, total: o.total, unpaid: o.unpaid,
     platforms: platforms.map((r): Row => ({ ...r, roas: roas(r.value, r.spend), cpa: cpa(r.spend, r.purchases) })),
     notes: [
-      ...(blinkitSpend > 0 && !market.some((m) => m.channel === "blinkit") ? ["Blinkit ad spend is included, but Blinkit sales have not been imported, so blended ROAS and MER are understated. Import marketplace sales on the Integrations page."] : []),
-      ...(profit.coverage != null && profit.coverage < MIN_COST_COVERAGE ? [`Profit is hidden because only ${Math.round(profit.coverage * 100)}% of sales have a product cost. Add costs in Products & Profit.`] : []),
+      ...(blinkitSpend > 0 && !market.some((m) => m.channel === "blinkit") ? ["Blinkit ad spend is included, but Blinkit sales have not been imported, so blended ROAS and MER are understated. Import marketplace sales under Data sources."] : []),
+      ...(profit.coverage != null && profit.coverage < MIN_COST_COVERAGE ? [`Profit is hidden because only ${Math.round(profit.coverage * 100)}% of sales have a product cost. Add costs in Products and profit.`] : []),
       ...(profit.coverage != null && profit.coverage >= MIN_COST_COVERAGE && !profit.variableCostsKnown ? ["Contribution profit includes product cost only: packaging, shipping and fee costs are not set for most products, so it is overstated."] : []),
       ...(has.shop && newCustomers == null && o.orders > 0 ? ["New and returning customers and CAC are hidden: over 10% of orders have no customer history."] : []),
       ...(o.unpaid > 0 ? [`Revenue includes orders that are not paid yet (for example COD): ${new Intl.NumberFormat("en-IN", { style: "currency", currency: (await q.one("select currency from brands where id=$1", [brandId]))!.currency, maximumFractionDigits: 0 }).format(o.unpaid)}.`] : []),

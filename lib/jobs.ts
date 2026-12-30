@@ -4,6 +4,7 @@ import { withOrg, withSystem, type Row } from "./db";
 import { env } from "./env";
 import { runSync } from "./sync";
 import { runRules } from "./automation";
+import { runWorkflows } from "./workflows";
 import { detectAlerts, saveAlerts } from "./engines/alerts";
 import { notifyAlerts } from "./notify";
 import { buildReport, reportSpan, type Kind } from "./reports";
@@ -42,11 +43,12 @@ export const JOBS: Record<string, (d: Row) => Promise<unknown>> = {
       return { fresh: await saveAlerts(q, brandId, await detectAlerts(q, brand)), brand, demo: brand.is_demo };
     });
     if (fresh.length && !demo) await notifyAlerts(orgId, brand.name, fresh);
-    return { alerts: fresh.length, automated: await runRules(orgId, brandId, demo) };
+    return { alerts: fresh.length, automated: await runRules(orgId, brandId, demo), workflows: await runWorkflows(orgId, brand, "hourly", demo) };
   },
   async daily({ orgId, brandId }) {
     const demo = await withOrg(orgId, (q) => q.one("select b.*,o.is_demo from brands b join organizations o on o.id=b.org_id where b.id=$1", [brandId])); if (!demo) return;
     if (!demo.is_demo) await JOBS.links({ orgId, brandId });
+    await runWorkflows(orgId, demo, "daily", demo.is_demo);
     const t = todayIn(demo.timezone), kinds: Kind[] = ["daily", ...(new Date(t).getUTCDay() === 1 ? ["weekly" as const] : []), ...(t.endsWith("-01") ? ["monthly" as const] : [])];
     await withOrg(orgId, async (q) => {
       for (const k of kinds) await saveReport(q, demo, k);

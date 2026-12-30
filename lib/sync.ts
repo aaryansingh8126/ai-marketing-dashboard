@@ -1,10 +1,11 @@
+import { env } from "./env";
 import { audit, upsert, withOrg, type Q, type Row } from "./db";
 import { decrypt, encrypt } from "./crypto";
 import { AppError } from "./errors";
 import { addDays, dateIn, todayIn } from "./metrics/range";
 import { metaSync } from "./connectors/meta";
 import { ga4Sync, googleRefresh, googleSync } from "./connectors/google";
-import { shopInfo, shopifyCheckouts, shopifyOrders, shopifyProducts, shopifyRefresh } from "./connectors/shopify";
+import { ensureWebhooks, shopInfo, shopifyCheckouts, shopifyOrders, shopifyProducts, shopifyRefresh } from "./connectors/shopify";
 import { PlatformError } from "./connectors/http";
 import type { AdData, Creds, Window } from "./connectors/types";
 
@@ -112,6 +113,8 @@ async function syncShopify(orgId: string, i: Row, creds: Creds, w: Window) {
   if (long) warnings.push(`${long} orders have more than 50 lines; their totals are understated.`);
   try { await shopifyCheckouts(shop, creds, w.since, async (c) => { await withOrg(orgId, (q) => upsert(q, "abandoned_checkouts", ["brand_id", "external_id"], c.map(({ created, ...x }) => ({ brand_id: i.brand_id, date: dateIn(created, tz), ...x })))); records += c.length; }); }
   catch (e) { if ((e as PlatformError).reauth) throw e; warnings.push(`Abandoned checkouts unavailable: ${(e as Error).message}`); }
+  // Shopify can only call a public https address. Without one, the 3-hour schedule still brings everything in.
+  if (env().APP_URL.startsWith("https://")) try { await ensureWebhooks(shop, creds, `${env().APP_URL}/api/webhooks/shopify`); } catch (e) { if ((e as PlatformError).reauth) throw e; warnings.push(`Instant order updates are off, the regular schedule still runs: ${(e as Error).message}`); }
   if (!creds.scopes?.includes("read_all_orders") && w.since < addDays(w.until, -60)) warnings.push("Shopify only shares the last 60 days of orders until it approves the read_all_orders scope for this app.");
   return { records, warnings };
 }

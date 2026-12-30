@@ -15,7 +15,7 @@ import { cpa, div, roas } from "../metrics/formulas";
 import { aiError, anthropic, BETAS, record, type AiMeta } from "./client";
 import { data, PROMPTS } from "./prompts";
 
-const RangeIn = z.object({ range: z.enum(["today", "yesterday", "7d", "14d", "30d", "90d", "custom"]), from: z.string().nullable(), to: z.string().nullable() }).strict();
+const RangeIn = z.object({ range: z.enum(["today", "yesterday", "3d", "7d", "14d", "30d", "60d", "90d", "month", "lastmonth", "custom"]), from: z.string().nullable(), to: z.string().nullable() }).strict();
 const round = (v: any): any => (typeof v === "number" ? Math.round(v * 10000) / 10000 : Array.isArray(v) ? v.map(round) : v && typeof v === "object" && !(v instanceof Date) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, round(x)])) : v);
 const slim = (r: Row, keys: string[]) => Object.fromEntries(keys.map((k) => [k, r[k] ?? null]));
 
@@ -31,7 +31,7 @@ const TOOLS: Record<string, { description: string; run: Run }> = {
   get_creatives: { description: "Ads grouped into winners, highest CTR, lowest CPA, fatigued, high spend without purchase and untested, plus winning patterns. Verdicts include a sample-size check.", run: async (q, b, r) => { const c = await loadContext(q, b, r), l = creativeLists(c.ads, c, await fatigued(q, b, r.until)); return { lists: Object.fromEntries(Object.entries(l.lists).map(([k, v]) => [k, v.map((a) => slim(a, ["name", "campaign_name", "status", "verdict", "format", "angle", "hook", "headline", "spend", "ctr", "cpc", "atc", "purchases", "cpa", "roas", "quality_score"]))])), patterns: patterns(c.ads).slice(0, 15) }; } },
   get_products: { description: "Products by net sales with orders, units, gross profit, contribution before ads and stock. Profit is null when product cost is missing.", run: async (q, b, r) => (await productRows(q, b.id, r)).slice(0, 40) },
 };
-const schema = { type: "object" as const, additionalProperties: false, required: ["range", "from", "to"], properties: { range: { type: "string", enum: RangeIn.shape.range.options, description: "'7d', '14d', '30d' and '90d' end yesterday. Use 'custom' with from and to for anything else." }, from: { type: ["string", "null"], description: "YYYY-MM-DD, only for custom" }, to: { type: ["string", "null"], description: "YYYY-MM-DD, only for custom" } } };
+const schema = { type: "object" as const, additionalProperties: false, required: ["range", "from", "to"], properties: { range: { type: "string", enum: RangeIn.shape.range.options, description: "'3d' to '90d' end yesterday; 'month' is this month so far, 'lastmonth' the full previous month. Use 'custom' with from and to for anything else." }, from: { type: ["string", "null"], description: "YYYY-MM-DD, only for custom" }, to: { type: ["string", "null"], description: "YYYY-MM-DD, only for custom" } } };
 
 export async function chat(m: AiMeta, brand: Row, history: { role: "user" | "assistant"; content: string }[]) {
   await withOrg(m.orgId, (q) => assertLimit(q, "aiTokensPerMonth"));

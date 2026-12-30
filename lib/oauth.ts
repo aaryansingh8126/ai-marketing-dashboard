@@ -37,7 +37,7 @@ export async function finishOAuth(s: Session, platform: string, p: URLSearchPara
     for (const i of old) { await q("update integrations set credentials_enc=$2,token_expires_at=$3,status='connected',last_error=null where id=$1", [i.id, encrypt(creds), exp]); again.push(i.id); }
     if (old.length) { await audit(q, { userId: s.userId, actor: s.email, action: "integration.reconnected", type: "integration", id: old[0].id, detail: { platform } }); if (platform === "shopify" || accounts.length === old.length) return again; }
     await assertLimit(q, "integrations");
-    if (platform === "shopify" && (await q.one("select 1 from orders where brand_id=$1 and external_id like 'csv-%' limit 1", [st.brand_id]))) throw new AppError("Imported CSV orders exist for this brand. Delete them on the Integrations page first, so sales are not counted twice.");
+    if (platform === "shopify" && (await q.one("select 1 from orders where brand_id=$1 and external_id like 'csv-%' limit 1", [st.brand_id]))) throw new AppError("Imported CSV orders exist for this brand. Delete them under Data sources first, so sales are not counted twice.");
     const one = platform === "shopify" ? accounts[0] : null;
     await q("delete from integrations where brand_id=$1 and platform=$2 and status='select_account'", [st.brand_id, platform]);
     const n = (await q.one("insert into integrations(org_id,brand_id,platform,status,external_account_id,account_name,credentials_enc,token_expires_at,config) values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id", [s.orgId, st.brand_id, platform, one ? "connected" : "select_account", one?.id ?? null, one?.name ?? null, encrypt(creds), exp, JSON.stringify(one ? { account: one } : { accounts })]))!;

@@ -1,12 +1,15 @@
-# AI Marketing Command Center
+# Growth OS
 
-One place to see sales and ad spend, find leaks, plan budgets, study creatives and launch approved campaigns. Works with Shopify, Meta Ads, Google Ads, Google Analytics 4 and Blinkit reports, for many organizations and brands.
+One place to see what is happening in your business today, why, and what to do next: sales, ads, store, creative, projects and approved campaigns.
+
+![Today page with sample data](docs/screenshots/today.png)
+ Works with Shopify, Meta Ads, Google Ads, Google Analytics 4 and Blinkit reports, for many organizations and brands.
 
 ## Try it online
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/aaryansingh8126/ai-marketing-dashboard?quickstart=1)
 
-Choose **Create codespace** and wait until the terminal shows the address and sign-in (first start: several minutes). It runs on your own GitHub account, with demo data loaded. The address is private to you and works while the codespace is running. This is for testing, not for real customers; for that, see [Deployment](docs/DEPLOYMENT.md).
+Choose **Create codespace** and wait until the terminal shows the address and sign-in (first start: several minutes). It runs on your own GitHub account, with demo data loaded. The address is private to you and works while the codespace is running. This is for testing, not for real customers; for that, see [Deployment](DEPLOYMENT_GUIDE.md).
 
 To start it again later, open it from https://github.com/codespaces. If you lose the sign-in, run `bash .devcontainer/start.sh`.
 
@@ -48,21 +51,29 @@ In a second terminal, start the worker. Imports, alerts, reports and automation 
 set -a; . ./.env.local; set +a; npm run worker
 ```
 
-## First steps in the app
+## Update a running copy
 
-1. Create an organization and a brand. New brands are Read-only.
-2. Integrations: connect accounts, or import CSV files.
-3. Products & Profit: add product costs. Profit and break-even stay hidden until 90% of sales have a cost.
-4. Settings: set target ROAS, target CPA and the daily budget cap.
-5. Overview, Leak Detection and Budget Planner now show what to do.
-6. When you want to make changes from here, switch to Assisted under Safety and approvals.
+In the Codespace or on your server's clone:
+
+```bash
+git pull
+```
+
+```bash
+bash .devcontainer/start.sh
+```
+
+If the demo was made by an older version, its new pages are empty. This replaces the demo organization with fresh sample data and leaves your own organizations alone:
+
+```bash
+RESET_DEMO=1 bash .devcontainer/start.sh
+```
+
+On your own server use `docker compose up -d --build` as the second command. Your data is kept.
 
 ## Documentation
 
-- [Status and roadmap](docs/STATUS.md): what works, what was tested, what needs access
-- [Architecture and database](docs/ARCHITECTURE.md)
-- [Integration feasibility and setup](docs/INTEGRATIONS.md)
-- [Deployment](docs/DEPLOYMENT.md)
-- [Security](docs/SECURITY.md)
-- [Testing](docs/TESTING.md)
-- [API reference](docs/API.md)
+- [Getting started](docs/ONBOARDING.md) and [operations manual](docs/OPERATIONS.md)
+- [Master plan](PROJECT_MASTER_PLAN.md), [roadmap](DEVELOPMENT_ROADMAP.md), [feature status and task board](FEATURE_STATUS.md), [changelog](CHANGELOG.md)
+- [System architecture](SYSTEM_ARCHITECTURE.md), [database schema](DATABASE_SCHEMA.md), [UX and wireframes](docs/UX_DESIGN.md), [API reference](docs/API.md)
+- [Integration matrix](API_INTEGRATION_MATRIX.md), [deployment](DEPLOYMENT_GUIDE.md), [security](SECURITY_CHECKLIST.md), [testing](TESTING_REPORT.md)

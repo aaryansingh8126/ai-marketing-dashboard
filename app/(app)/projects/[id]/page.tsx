@@ -1,0 +1,27 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Board, RecordButton } from "@/components/records";
+import { CommentBox } from "@/components/actions";
+import { Badge, Card, Facts, PageHead, Rule } from "@/components/ui";
+import { can } from "@/lib/auth";
+import { day, fmt, time } from "@/lib/format";
+import { lookups } from "@/lib/lookups";
+import { todayIn } from "@/lib/metrics/range";
+import { TASK_STATUS } from "@/lib/resources";
+import { pageContext, type SP } from "@/lib/page";
+export const metadata = { title: "Project" };
+export default async function Project({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
+  const id = (await params).id; if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  const { s, brand, q } = await pageContext(searchParams), work = can(s, "work"), d = await q(async (x) => { const p = await x.one("select p.*,u.name owner from projects p left join users u on u.id=p.owner_id where p.id=$1 and p.brand_id=$2 and p.deleted_at is null", [id, brand.id]); if (!p) return null; const l = (t: string, o = "created_at") => x(`select * from ${t} where project_id=$1 and deleted_at is null order by ${o}`, [id]);
+    return { p, tasks: await l("tasks", "due_on nulls last,created_at"), marks: await l("milestones", "due_on nulls last"), links: await l("project_links"), comments: await x("select c.*,u.name author from comments c left join users u on u.id=c.created_by where c.project_id=$1 and c.deleted_at is null order by c.created_at desc limit 100", [id]), log: await x("select actor,action,detail,created_at from audit_logs where entity_id=$1 or entity_id in (select id::text from tasks where project_id=$2) order by created_at desc limit 15", [id, id]), look: await lookups(x, brand.id, "users", "projects", "milestones", "tasks", "campaigns") }; });
+  if (!d) notFound(); const { p } = d, done = d.tasks.filter((t) => ["completed", "approved"].includes(t.status)).length, camps = new Map(d.look.campaigns.map((c) => [c.id, c.name]));
+  return <><Link href="/projects?view=projects" className="mb-2 inline-block text-[13px] text-sub hover:text-ink">← Projects</Link>
+    <PageHead title={p.name} sub={p.description}>{work && <><RecordButton k="projects" brandId={brand.id} row={p} lookups={d.look}>Edit project</RecordButton><RecordButton k="tasks" brandId={brand.id} preset={{ project_id: id }} lookups={d.look} kind="primary" /></>}</PageHead>
+    <div className="grid gap-4 lg:grid-cols-3"><Card title="Overview"><Facts rows={[["Status", <Badge key="s" tone="info">{p.status.replace("_", " ")}</Badge>], ["Priority", p.priority], ["Owner", p.owner ?? "Nobody"], ["Dates", `${p.starts_on ? day(p.starts_on) : "No start"} to ${p.due_on ? day(p.due_on) : "no end"}`], ["Budget", p.budget == null ? "Not set" : fmt(p.budget, "money", brand.currency)], ["Tasks done", `${done} of ${d.tasks.length}`]]} /></Card>
+      <Card title="Milestones" action={work && <RecordButton k="milestones" brandId={brand.id} preset={{ project_id: id }} kind="ghost" />}>{d.marks.length ? <ul className="space-y-1.5 text-[13px]">{d.marks.map((m) => <li key={m.id} className="flex items-center justify-between gap-2"><span className={m.done ? "text-sub line-through" : ""}>{m.name}</span><span className="flex items-center gap-1 text-sub">{m.due_on ? day(m.due_on) : "No date"}{work && <RecordButton k="milestones" brandId={brand.id} row={m} kind="ghost" />}</span></li>)}</ul> : <p className="text-sub">None yet.</p>}</Card>
+      <Card title="Files and campaigns" action={work && <RecordButton k="project-links" brandId={brand.id} preset={{ project_id: id }} lookups={d.look} kind="ghost" />}>{d.links.length ? <ul className="space-y-1.5 text-[13px]">{d.links.map((l) => <li key={l.id} className="flex items-center justify-between gap-2"><span className="min-w-0 truncate">{l.campaign_id ? <Link className="link" href={`/campaigns/${l.campaign_id}`}>{l.title || camps.get(l.campaign_id)}</Link> : l.url ? <a className="link" href={l.url} target="_blank" rel="noreferrer noopener">{l.title}</a> : l.title}</span>{work && <RecordButton k="project-links" brandId={brand.id} row={l} lookups={d.look} kind="ghost" />}</li>)}</ul> : <p className="text-sub">Link documents, assets and live campaigns.</p>}</Card></div>
+    <Rule title="Tasks" /><Board k="tasks" brandId={brand.id} rows={d.tasks} field="status" stages={TASK_STATUS} lookups={d.look} canEdit={work} today={todayIn(brand.timezone)} foot={["evidence"]} />
+    <div className="mt-4 grid gap-4 lg:grid-cols-2"><Card title="Comments">{work && <CommentBox brandId={brand.id} projectId={id} />}<ul className="mt-3 space-y-3">{d.comments.map((c) => <li key={c.id} className="border-t pt-2 text-[13px]"><p className="text-xs text-sub">{c.author ?? "Former member"}, {time(c.created_at, brand.timezone)}</p><p className="whitespace-pre-wrap">{c.body}</p></li>)}</ul></Card>
+      <Card title="Activity">{d.log.length ? <ul className="space-y-1.5 text-[13px]">{d.log.map((l, i) => <li key={i} className="flex justify-between gap-3"><span className="min-w-0 truncate">{l.action.replaceAll("_", " ").replace(".", " ")}{l.detail?.title ? `: ${l.detail.title}` : l.detail?.status?.to ? `: ${l.detail.status.from} → ${l.detail.status.to}` : ""}</span><span className="shrink-0 text-xs text-sub">{l.actor.split("@")[0]}, {time(l.created_at, brand.timezone)}</span></li>)}</ul> : <p className="text-sub">No changes yet.</p>}</Card></div>
+  </>;
+}

@@ -30,7 +30,7 @@ describe.skipIf(!DB)("HTTP API, OAuth and worker", () => {
     if (!existsSync(".next/standalone/server.js")) throw new Error("Run npm run build first");
     db = new pg.Pool({ connectionString: DB }); await db.query("drop schema public cascade; create schema public"); await migrate(DB!);
     const r = new IORedis(REDIS); await r.flushdb(); await r.quit(); mock = await startMock(); const u = mock.url;
-    const env = { ...process.env, NODE_ENV: "production", PORT: String(PORT), HOSTNAME: "127.0.0.1", DATABASE_URL: DB, REDIS_URL: REDIS, APP_URL: APP, PROXY_ORIGINS: "https://proxy.example", ENCRYPTION_KEY: Buffer.alloc(32, 9).toString("base64"), META_APP_ID: "m", META_APP_SECRET: "m", GOOGLE_CLIENT_ID: "g", GOOGLE_CLIENT_SECRET: "g", GOOGLE_ADS_DEVELOPER_TOKEN: "d", SHOPIFY_API_KEY: "s", SHOPIFY_API_SECRET: SECRET, META_GRAPH_URL: u + "/meta", GOOGLE_ADS_URL: u + "/google", GOOGLE_TOKEN_URL: u + "/google/token", GA4_DATA_URL: u + "/ga4", GA4_ADMIN_URL: u + "/ga4", SHOPIFY_URL_OVERRIDE: u + "/shopify", ANTHROPIC_API_KEY: "" } as NodeJS.ProcessEnv;
+    const env = { ...process.env, NODE_ENV: "production", PORT: String(PORT), HOSTNAME: "127.0.0.1", DATABASE_URL: DB, REDIS_URL: REDIS, APP_URL: APP, PROXY_ORIGINS: "https://proxy.example", ENCRYPTION_KEY: Buffer.alloc(32, 9).toString("base64"), META_APP_ID: "m", META_APP_SECRET: "m", GOOGLE_CLIENT_ID: "g", GOOGLE_CLIENT_SECRET: "g", SHOPIFY_API_KEY: "s", SHOPIFY_API_SECRET: SECRET, META_GRAPH_URL: u + "/meta", GOOGLE_ADS_URL: u + "/google", GOOGLE_TOKEN_URL: u + "/google/token", GA4_DATA_URL: u + "/ga4", GA4_ADMIN_URL: u + "/ga4", SHOPIFY_URL_OVERRIDE: u + "/shopify", ANTHROPIC_API_KEY: "" } as NodeJS.ProcessEnv;
     for (const args of [[".next/standalone/server.js"], ["--import", "tsx", "worker/index.ts"]]) { const p = spawn(process.execPath, args, { env }); p.stdout!.on("data", (d) => out.push(String(d))); p.stderr!.on("data", (d) => out.push(String(d))); procs.push(p); }
     await until(async () => (await fetch(APP + "/api/health")).ok);
   });
@@ -100,7 +100,9 @@ describe.skipIf(!DB)("HTTP API, OAuth and worker", () => {
   });
   it("a new brand is read-only; a change needs a request, then a manager's approval, and only then is sent", async () => {
     const id = (await owner.go("GET", `brands/${brand}/campaigns`)).json.data.find((x: any) => x.name === "First").id, ask = { campaignIds: [id], type: "pause", reason: "test" }; mock.log.length = 0;
-    const blocked = await analyst.go("POST", `brands/${brand}/changes`, ask); expect(blocked.text).toMatch(/Read-only/);
+    expect((await analyst.go("POST", `brands/${brand}/changes`, ask)).status).toBe(403); // an Analyst reads; a Performance Marketer may ask
+    await db.query("update memberships set role='performance_marketer' where user_id=(select id from users where email=$1)", [(await db.query("select email from users u join memberships m on m.user_id=u.id where m.role='analyst' limit 1")).rows[0].email]);
+    const blocked = await analyst.go("POST", `brands/${brand}/changes`, ask); expect(blocked.text).toMatch(/Analysis Only/);
     expect((await owner.go("PUT", `brands/${brand}/safety`, { mode: "assisted", max_budget_change_pct: 20, require_second_approver: true, automation_enabled: false })).status).toBe(200);
     expect((await analyst.go("POST", `brands/${brand}/changes`, ask)).status).toBe(200); expect(mock.log.filter((l) => l.path.startsWith("/meta"))).toHaveLength(0);
     const x = (await owner.go("GET", `brands/${brand}/changes`)).json[0]; expect((await analyst.go("POST", `changes/${x.id}/decision`, { approve: true })).status).toBe(403);
@@ -111,6 +113,30 @@ describe.skipIf(!DB)("HTTP API, OAuth and worker", () => {
     const ok = await analyst.go("POST", `brands/${brand}/imports/blinkit_ads`, { csv }); expect(ok.json).toMatchObject({ rows: 1, from: "2026-12-01" }); expect(ok.json.missing).toContain("Impressions");
     const rep = await analyst.go("POST", `brands/${brand}/reports`, { kind: "weekly" }); for (const [f, t] of [["pdf", "application/pdf"], ["xlsx", "spreadsheetml"], ["csv", "text/csv"]]) { const r = await owner.go("GET", `reports/${rep.json.id}/${f}`); expect(r.status).toBe(200); expect(r.headers.get("content-type")).toContain(t); }
     expect((await stranger.go("GET", `reports/${rep.json.id}/pdf`)).status).toBe(404); expect((await owner.go("GET", `brands/${brand}/export/orders`)).text.split("\n").length).toBeGreaterThan(1);
+  });
+  it("records: created, changed, checked and removed with the right role", async () => {
+    expect((await viewer.go("POST", `brands/${brand}/tasks`, { title: "x" })).status).toBe(403); expect((await analyst.go("POST", `brands/${brand}/tasks`, { title: "x", nope: 1 })).status).toBe(422);
+    const first = (await analyst.go("POST", `brands/${brand}/tasks`, { title: "First" })).json, second = (await analyst.go("POST", `brands/${brand}/tasks`, { title: "Second", depends_on: first.id })).json;
+    expect((await analyst.go("PATCH", `tasks/${second.id}`, { status: "in_progress" })).status).toBe(409); expect((await analyst.go("PATCH", `tasks/${first.id}`, { status: "completed" })).status).toBe(200); expect((await analyst.go("PATCH", `tasks/${second.id}`, { status: "in_progress" })).status).toBe(200);
+    expect((await stranger.go("PATCH", `tasks/${first.id}`, { title: "mine" })).status).toBe(404); expect((await stranger.go("DELETE", `tasks/${first.id}`)).status).toBe(404);
+    const sid = (await stranger.go("GET", "me")).json?.user?.id ?? (await db.query("select id from users where email='s@x.co'")).rows[0].id; expect((await owner.go("POST", `brands/${brand}/tasks`, { title: "x", assignee_id: sid })).status).toBe(422);
+    const away = (await stranger.go("POST", `brands/${other}/projects`, { name: "Secret", type: "seo" })).json; expect((await owner.go("POST", `brands/${brand}/tasks`, { title: "x", project_id: away.id })).status).toBe(422);
+    expect((await owner.go("DELETE", `tasks/${second.id}`)).status).toBe(200); expect((await owner.go("GET", `brands/${brand}/tasks`)).json.map((t: any) => t.id)).not.toContain(second.id);
+  });
+  it("banned claims and creative need someone with approval rights", async () => {
+    expect((await analyst.go("PUT", `brands/${brand}/memory`, { prohibited_claims: [] })).status).toBe(403); expect((await owner.go("PUT", `brands/${brand}/memory`, { prohibited_claims: ["burns fat"], voice: "Plain" })).status).toBe(200);
+    const line = (await analyst.go("POST", `brands/${brand}/copy`, { platform: "meta", kind: "headline", body: "Burns fat while you sleep" })).json; expect(line.problems.join()).toMatch(/burns fat/);
+    expect((await analyst.go("PATCH", `copy/${line.id}`, { status: "approved" })).status).toBe(403); expect((await analyst.go("PATCH", `copy/${line.id}`, { body: "Ready in two minutes", status: "approved" })).status).toBe(200); expect((await analyst.go("PATCH", `copy/${line.id}`, { body: "It burns fat" })).status).toBe(403);
+    expect((await analyst.go("POST", `brands/${brand}/briefs`, { title: "A", stage: "approved" })).status).toBe(403); const br = (await analyst.go("POST", `brands/${brand}/briefs`, { title: "A" })).json; for (const stage of ["approved", "analysis"]) expect((await analyst.go("PATCH", `briefs/${br.id}`, { stage })).status).toBe(403); expect((await owner.go("PATCH", `briefs/${br.id}`, { stage: "approved" })).status).toBe(200);
+    const m = await analyst.go("POST", `brands/${brand}/test-matrix`, { name: "T", hooks: ["a", "b"], angles: ["x", "y", "z"] }); expect(m.status).toBe(200); expect((await owner.go("GET", `brands/${brand}/briefs`)).json.filter((b: any) => b.batch === "T")).toHaveLength(6); expect((await analyst.go("POST", `brands/${brand}/test-matrix`, { name: "T", hooks: ["a"], angles: ["x"] })).status).toBe(409);
+  });
+  it("Shopify webhooks need a valid signature and count once", async () => {
+    const body = "{}", send = (sig: string, id = "w1") => fetch(APP + "/api/webhooks/shopify", { method: "POST", body, headers: { "x-shopify-hmac-sha256": sig, "x-shopify-shop-domain": "a.myshopify.com", "x-shopify-webhook-id": id, "x-shopify-topic": "orders/create" } }), good = createHmac("sha256", SECRET).update(body).digest("base64");
+    expect((await send("bad")).status).toBe(401); expect((await send(good)).status).toBe(200); expect((await send(good)).status).toBe(200); expect((await db.query("select count(*)::int n from webhook_deliveries where external_id like '%:w1'")).rows[0].n).toBeLessThanOrEqual(1);
+  });
+  it("the full audit is saved, and plans can be changed only by the operator", async () => {
+    const a = await owner.go("POST", `brands/${brand}/full-audit`, { range: "30d" }); expect(a.status).toBe(200); expect((await viewer.go("GET", `audits/${a.json.id}`)).json.steps).toHaveLength(12); expect((await stranger.go("GET", `audits/${a.json.id}`)).status).toBe(404);
+    const p = (await owner.go("GET", "plans")).json[0], { key, sort: _s, updated_at: _u, ...rest } = p; expect((await owner.go("PUT", `plans/${key}`, rest)).status).toBe(403); await db.query("update users set is_super_admin=true where email='o@x.co'"); expect((await owner.go("PUT", `plans/${key}`, { ...rest, price_monthly: 999 })).status).toBe(200); expect((await owner.go("GET", `brands/${other}/overview`)).status).toBe(404);
   });
   it("says plainly that AI is off when there is no key", async () => { const r = await analyst.go("POST", `brands/${brand}/chat`, { messages: [{ role: "user", content: "hi" }] }); expect(r.status).toBeGreaterThanOrEqual(400); expect(r.json.error).toMatch(/AI|key/i); });
   it("lets an office behind one address sign in many times", async () => { for (let i = 0; i < 15; i++) expect((await new User("10.2.2.2").go("POST", "auth/login", { email: "s@x.co", password: "long-password-1" })).status).toBe(200); });

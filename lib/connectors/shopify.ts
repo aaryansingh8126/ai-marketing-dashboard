@@ -49,6 +49,15 @@ async function* pages(shop: string, token: string, field: string, query: string,
     if (!after) return;
   } while (true);
 }
+const TOPICS = ["ORDERS_CREATE", "ORDERS_UPDATED", "PRODUCTS_UPDATE", "APP_UNINSTALLED"];
+/** Asks the store to tell this app about new and changed orders. Safe to repeat: only missing topics are added. */
+export async function ensureWebhooks(shop: string, c: Creds, uri: string) {
+  const have = new Set(((await gql(shop, c.accessToken, "query($uri:String){ webhookSubscriptions(first:50, uri:$uri){ nodes{ topic } } }", { uri })).webhookSubscriptions.nodes as Row[]).map((n) => n.topic));
+  for (const topic of TOPICS.filter((t) => !have.has(t))) {
+    const r = (await gql(shop, c.accessToken, "mutation($topic:WebhookSubscriptionTopic!,$input:WebhookSubscriptionInput!){ webhookSubscriptionCreate(topic:$topic, webhookSubscription:$input){ webhookSubscription{ id } userErrors{ message } } }", { topic, input: { uri, format: "JSON", includeFields: ["id"] } })).webhookSubscriptionCreate;
+    if (r.userErrors?.length) throw new PlatformError(`Shopify: ${r.userErrors.map((e: Row) => e.message).join("; ")}`, "shopify", 422);
+  }
+}
 export const shopInfo = async (shop: string, c: Creds) => (await gql(shop, c.accessToken, "{ shop { name currencyCode ianaTimezone primaryDomain { host } } }")).shop as Row;
 
 const M = "{ shopMoney { amount } }";

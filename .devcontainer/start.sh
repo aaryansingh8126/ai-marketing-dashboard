@@ -23,7 +23,8 @@ for _ in $(seq 90); do curl -fsS --noproxy '*' http://localhost:3000/api/health 
 [ -n "${ok:-}" ] || { echo "The app did not start. Recent log:"; docker compose logs --tail 30 migrate web; exit 1; }
 
 demo=$(docker compose exec -T postgres psql -U postgres -d amcc -tAc "select count(*) from organizations where is_demo")
-if [ -n "$password" ] && [ "$demo" = 0 ]; then
+# RESET_DEMO=1 replaces the demo organization with fresh sample data. Other organizations are never touched.
+if [ -n "$password" ] && { [ "$demo" = 0 ] || [ -n "${RESET_DEMO:-}" ]; }; then
   docker compose run --rm -T worker node --import tsx scripts/seed-demo.ts
 fi
 
@@ -33,5 +34,6 @@ cat <<TXT
   Email:     demo@example.com
   Password:  $password
 
-  The demo has sample data only. To test your own files, sign out and create a new account.
+  The demo has sample data only. To refresh it: RESET_DEMO=1 bash .devcontainer/start.sh
+  To test your own files, sign out and create a new account.
 TXT

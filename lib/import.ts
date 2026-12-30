@@ -1,3 +1,4 @@
+import { inflateRawSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { parse } from "csv-parse/sync";
 import { audit, upsert, type Q, type Row } from "./db";
@@ -17,6 +18,7 @@ export const IMPORTS: Record<string, { label: string; columns: Col[] }> = {
   orders: { label: "Store orders", columns: [c("order", "Order ID", "text", ["name", "order", "order name"], true), c("date", "Date", "date", ["created at", "order date"], true), c("customer", "Customer ID", "text", ["email", "customer"]), c("sku", "SKU", "text", ["lineitem sku"]), c("title", "Product", "text", ["lineitem name", "product name"]), c("quantity", "Quantity", "number", ["lineitem quantity", "qty"]), c("net_sales", "Net sales", "number", ["subtotal", "net amount"], true), c("discounts", "Discount", "number", ["discount amount"]), c("refunds", "Refunds", "number", ["refunded amount"]), c("status", "Payment status", "text", ["financial status"]), c("source", "UTM source", "text"), c("medium", "UTM medium", "text"), c("campaign", "UTM campaign", "text")] },
   ga4: { label: "GA4 daily totals", columns: [c("date", "Date", "date", [], true), c("sessions", "Sessions", "number", [], true), c("users", "Users", "number", ["total users"]), c("engaged_sessions", "Engaged sessions", "number"), c("product_views", "Product views", "number", ["items viewed"]), c("add_to_carts", "Add to carts", "number"), c("checkouts", "Checkouts", "number"), c("purchases", "Purchases", "number", ["ecommerce purchases"]), c("revenue", "Revenue", "number", ["purchase revenue"])] },
   product_costs: { label: "Product costs", columns: [c("sku", "SKU", "text", [], true), c("cogs", "Product cost", "number", ["cogs", "cost"], true), c("packaging", "Packaging", "number"), c("shipping", "Shipping", "number"), c("gateway_pct", "Gateway fee %", "number"), c("marketplace_pct", "Marketplace fee %", "number"), c("returns_pct", "Returns %", "number"), c("channel", "Channel", "text"), c("effective_from", "Effective from", "date")] },
+  search_console: { label: "Google Search Console queries", columns: [c("date", "Date", "date", [], true), c("query", "Query", "text", ["top queries", "queries"], true), c("page", "Page", "text", ["top pages", "landing page", "url"]), c("clicks", "Clicks", "number", [], true), c("impressions", "Impressions", "number", [], true), c("position", "Position", "number", ["average position", "avg. position"])] },
   marketing_costs: { label: "Other marketing costs", columns: [c("date", "Date", "date", [], true), c("category", "Category", "text", ["type"], true), c("amount", "Amount", "number", ["cost"], true), c("note", "Note", "text", ["description"])] },
 };
 export const template = (kind: string) => "\ufeff" + IMPORTS[kind].columns.map((x) => x.label).join(",") + "\n";
@@ -37,13 +39,30 @@ export function parseDate(v: string): string {
   const out = new Date(Date.UTC(y, mo - 1, d)); if (!y || out.getUTCMonth() !== mo - 1 || out.getUTCDate() !== d) throw new Error(`"${v}" is not a date. Use YYYY-MM-DD or DD/MM/YYYY`);
   return out.toISOString().slice(0, 10);
 }
-export function readCsv(kind: string, text: string) {
+/** An .xlsx is a zip. Unpack each part with a hard ceiling first, so a small file cannot expand until the server runs out of memory. */
+function checkZip(b: Buffer, max = 80_000_000) {
+  const bad = () => new AppError("This file is not a readable .xlsx workbook. Old .xls files must be saved as .xlsx or CSV first.", 422), end = b.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6])); if (end < 0) throw bad();
+  try { for (let i = 0, at = b.readUInt32LE(end + 16), n = b.readUInt16LE(end + 10); i < n; i++) {
+    if (b.readUInt32LE(at) !== 0x02014b50) throw bad(); const method = b.readUInt16LE(at + 10), size = b.readUInt32LE(at + 20), local = b.readUInt32LE(at + 42), data = local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28);
+    max -= method ? inflateRawSync(b.subarray(data, data + size), { maxOutputLength: Math.max(1, max) }).length : size; if (max <= 0) throw new RangeError();
+    at += 46 + b.readUInt16LE(at + 28) + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32);
+  } } catch (e) { if ((e as { code?: string }).code === "ERR_BUFFER_TOO_LARGE" || max <= 0) throw new AppError("This workbook is too large when opened. Split it, or save the sheet as CSV.", 422); throw bad(); }
+}
+/** First sheet of an Excel file as CSV text. Formulas give their saved result; dates become YYYY-MM-DD. */
+export async function xlsxToCsv(b: Buffer): Promise<string> {
+  checkZip(b); const { default: Excel } = await import("exceljs"), wb = new Excel.Workbook(); try { await wb.xlsx.load(b as any); } catch { throw new AppError("This file is not a readable .xlsx workbook. Old .xls files must be saved as .xlsx or CSV first.", 422); }
+  const w = wb.worksheets.find((x) => x.rowCount > 0); if (!w) throw new AppError("The workbook is empty.", 422); if (w.rowCount > 200_000) throw new AppError("The sheet has over 200,000 rows. Split it.", 422);
+  const val = (v: any): string => v == null ? "" : v instanceof Date ? v.toISOString().slice(0, 10) : typeof v === "object" ? (v.result !== undefined ? val(v.result) : v.richText ? v.richText.map((t: Row) => t.text).join("") : v.text !== undefined ? val(v.text) : "") : String(v), cell = (s: string) => (/[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s), out: string[] = [];
+  w.eachRow({ includeEmpty: false }, (r) => { const c: string[] = []; for (let i = 1; i <= w.columnCount; i++) c.push(cell(val(r.getCell(i).value))); out.push(c.join(",")); }); return out.join("\n");
+}
+/** `mapping` ({ our column: header in the file }) wins over the automatic names. */
+export function readCsv(kind: string, text: string, mapping: Record<string, string> = {}) {
   const def = IMPORTS[kind]; if (!def) throw new AppError("Unknown import type");
   let table: string[][]; try { table = parse(text, { bom: true, relax_column_count: true, skip_empty_lines: true }); } catch (e) { throw new AppError(`This file is not valid CSV: ${(e as Error).message}`); }
   // Exports often have title lines above the header; use the first line that has every required column.
-  const find = (r: string[]) => def.columns.map((col) => { const h = r.map(norm); for (const a of col.aliases) { const i = h.indexOf(norm(a)); if (i >= 0) return i; } return -1; });
+  const find = (r: string[]) => def.columns.map((col) => { const h = r.map(norm); if (mapping[col.key]) return h.indexOf(norm(mapping[col.key])); for (const a of col.aliases) { const i = h.indexOf(norm(a)); if (i >= 0) return i; } return -1; });
   const at = table.slice(0, 20).findIndex((r) => { const ix = find(r); return def.columns.every((col, i) => !col.required || ix[i] >= 0); });
-  if (at < 0) { const ix = find(table[0] ?? []); throw new AppError(`Missing columns: ${def.columns.filter((col, i) => col.required && ix[i] < 0).map((col) => col.label).join(", ")}. Download the template for the expected names.`); }
+  if (at < 0) { const wide = table.slice(0, 20).reduce((a, r) => (r.filter((x) => x.trim()).length > a.filter((x) => x.trim()).length ? r : a), table[0] ?? []), ix = find(wide); throw new AppError(`Missing columns: ${def.columns.filter((col, i) => col.required && ix[i] < 0).map((col) => col.label).join(", ")}. Match them to the columns in your file, or download the template.`, 422, { headers: wide.map((x) => x.trim()).filter(Boolean).slice(0, 80), missing: def.columns.filter((col, i) => col.required && ix[i] < 0).map((col) => ({ key: col.key, label: col.label })) }); }
   const ix = find(table[at]), rows: Row[] = [], errors: string[] = [];
   table.slice(at + 1).forEach((r, n) => {
     if (/^(grand )?total/i.test(r[0]?.trim() ?? "")) return;
@@ -58,8 +77,8 @@ const group = (rows: Row[], key: (r: Row) => string) => { const m = new Map<stri
 const hash = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 32);
 
 /** All-or-nothing: any bad row rejects the file, so totals are never silently short. Re-importing a file replaces the same days. */
-export async function importCsv(q: Q, brand: Row, kind: string, text: string, user: { userId: string; email: string }) {
-  const { rows, errors, missing } = readCsv(kind, text);
+export async function importCsv(q: Q, brand: Row, kind: string, text: string, user: { userId: string; email: string }, mapping?: Record<string, string>) {
+  const { rows, errors, missing } = readCsv(kind, text, mapping);
   if (errors.length) throw new AppError(`${errors.length} row(s) could not be read. Nothing was imported. ${errors.slice(0, 5).join("; ")}`, 422, errors.slice(0, 100));
   if (!rows.length) throw new AppError("The file has no data rows.", 422);
   const dates = rows.map((r) => r.date).filter(Boolean).sort(), B = { brand_id: brand.id };
@@ -91,6 +110,7 @@ export async function importCsv(q: Q, brand: Row, kind: string, text: string, us
       customer: g[0].customer ? { external_id: `csv-${hash(g[0].customer.toLowerCase())}`, lifetime_orders: null } : null, items: g.map((r, n) => ({ external_id: String(n), sku: r.sku, title: r.title ?? "Unknown product", quantity: r.quantity ?? 1, refunded_quantity: 0, net_sales: (r.net_sales ?? 0) - (r.refunds ?? 0) })), attribution: g[0].source ? { channel: channel(g[0].source, g[0].medium), source: g[0].source, medium: g[0].medium, campaign: g[0].campaign, method: "csv" } : null }; }), "UTC");
   } else if (kind === "ga4") await upsert(q, "sessions", ["brand_id", "date", "dimension", "value"], rows.map((r) => ({ ...B, dimension: "total", value: "", ...r })));
   else if (kind === "product_costs") await upsert(q, "product_costs", ["brand_id", "sku", "channel", "effective_from"], rows.map((r) => ({ ...B, ...r, channel: r.channel?.toLowerCase() ?? null, effective_from: r.effective_from ?? "2000-01-01", ...Object.fromEntries(["packaging", "shipping", "gateway_pct", "marketplace_pct", "returns_pct"].map((k) => [k, r[k] ?? 0])) })));
+  else if (kind === "search_console") await upsert(q, "search_performance", ["brand_id", "date", "query", "page"], group(rows, (r) => r.date + "|" + r.query + "|" + (r.page ?? "")).map((g) => ({ ...B, date: g[0].date, query: g[0].query.slice(0, 500), page: g[0].page ?? "", clicks: sum(g, "clicks"), impressions: sum(g, "impressions"), position: g[0].position })));
   else if (kind === "marketing_costs") await upsert(q, "marketing_costs", ["brand_id", "date", "category", "note"], group(rows, (r) => r.date + r.category + r.note).map((g) => ({ ...B, date: g[0].date, category: g[0].category, note: g[0].note ?? "", amount: sum(g, "amount") })));
 
   const platform = { blinkit_ads: "blinkit", blinkit_sales: "blinkit", meta_ads: "meta", google_ads: "google", orders: "shopify", ga4: "ga4" }[kind];

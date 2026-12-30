@@ -20,6 +20,8 @@ export async function validateSpec(q: Q, brand: Row, s: CampaignSpec, isDemo: bo
   add("Tracking parameters", s.ads.some((a) => !/utm_source=.+&utm_medium=.+&utm_campaign=.+/.test(a.utm)) && "Some ads have no UTM source, medium or campaign.", "UTM tags on every ad");
   const holes = s.ads.filter((a) => [a.primaryText, a.headline, a.description, ...a.headlines, ...a.descriptions].some((t) => BRACKET.test(t))); add("No unfinished text", holes.length > 0 && `Replace the text in [brackets] in: ${holes.map((a) => a.name).join(", ")}`, "No placeholders");
 
+  const banned = ((await q.one("select prohibited_claims c from brand_profiles where brand_id=$1", [brand.id]))?.c ?? []) as string[], hits = s.ads.flatMap((a) => { const t = [a.primaryText, a.headline, a.description, ...a.headlines, ...a.descriptions].join("\n").toLowerCase(); return banned.filter((b) => b.trim().length > 2 && t.includes(b.trim().toLowerCase())).map((b) => `${a.name}: “${b.trim()}”`); });
+  add("Claims this brand may not make", hits.length > 0 && `Remove these before launch. ${hits.join("; ")}`, banned.length ? `None of the ${banned.length} listed claims is used` : "No banned claims are listed in brand memory");
   if (s.platform === "meta") {
     add("Copy", s.ads.some((a) => !a.primaryText || !a.headline) && "Every ad needs primary text and a headline.", "Complete");
     add("Copy length", s.ads.some((a) => a.headline.length > 40 || a.primaryText.length > 500) && "Some headlines are over 40 or texts over 500 characters and may be cut off.", "Fits", "warning");

@@ -12,6 +12,18 @@ import { runRules } from "../lib/automation";
 import { Spec, utm } from "../lib/campaigns/spec";
 import { chat } from "../lib/ai/chat";
 import { generateConcepts } from "../lib/ai/creative";
+import { runAgent } from "../lib/agents";
+import { writeCopy } from "../lib/ai/copy";
+import { scenarios, recommend } from "../lib/engines/budget";
+import { checkoutInsight } from "../lib/engines/checkout";
+import { fullAudit } from "../lib/engines/full-audit";
+import { evaluateOffer } from "../lib/engines/offers";
+import { auditPage, checkPage, facts } from "../lib/engines/page-audit";
+import { customerInsight, orderInsight } from "../lib/engines/store";
+import { today } from "../lib/engines/today";
+import { applyTemplate, TEMPLATES } from "../lib/brand-templates";
+import { validateSpec } from "../lib/campaigns/validate";
+import { runWorkflow } from "../lib/workflows";
 import { buildReport, reportPdf, reportSpan, reportXlsx } from "../lib/reports";
 
 let mock: Awaited<ReturnType<typeof startMock>>, org: string, org2: string, user: string, brand: Row, me: Actor;
@@ -68,13 +80,13 @@ describe("imports", () => {
 describe("changes need approval and pass guardrails", () => {
   const camp = async (x = "c1") => (await one("select id from campaigns where external_id=$1", [x])).id, ask = async (type: string, after: Row = {}, a = me, x = "c1") => { const id = await camp(x); return withOrg(org, (q) => requestAction(q, a, B(), { campaignId: id, type, after })); };
   it("sends nothing until approved, then exactly the approved budget", async () => {
-    const x = await ask("set_budget", { daily_budget: 1200 }); expect(mock.log).toHaveLength(0); await expect(decideAction(org, { ...me, role: "analyst" }, x.id, true)).rejects.toThrow(/managers/); expect(mock.log).toHaveLength(0);
+    const x = await ask("set_budget", { daily_budget: 1200 }); expect(mock.log).toHaveLength(0); await expect(decideAction(org, { ...me, role: "analyst" }, x.id, true)).rejects.toThrow(/cannot approve/); expect(mock.log).toHaveLength(0);
     await decideAction(org, me, x.id, true); expect(mock.log).toEqual([{ method: "POST", path: "/meta/v27.0/c1", body: { daily_budget: "120000" } }]); await expect(decideAction(org, me, x.id, true)).rejects.toThrow(/already executed/); expect((await one("select count(*) n from audit_logs where action='change.executed'")).n).toBe(1);
     await expect(ask("set_budget", { daily_budget: 1300 })).rejects.toThrow(/20 hours/);
   });
   it("blocks large steps, cap breaches and read-only brands", async () => {
     await expect(ask("set_budget", { daily_budget: 2000 }, me, "77")).rejects.toThrow(/at most 20%/); await one("update brands set daily_budget_cap=2300 where id=$1 returning id", [B()]); await expect(ask("set_budget", { daily_budget: 1150 }, me, "77")).rejects.toThrow(/cap/);
-    await one("update brands set daily_budget_cap=5000,mode='read_only' where id=$1 returning id", [B()]); await expect(ask("pause")).rejects.toThrow(/Read-only/); await one("update brands set mode='assisted',require_second_approver=true where id=$1 returning id", [B()]);
+    await one("update brands set daily_budget_cap=5000,mode='read_only' where id=$1 returning id", [B()]); await expect(ask("pause")).rejects.toThrow(/Analysis Only/); await one("update brands set mode='assisted',require_second_approver=true where id=$1 returning id", [B()]);
     const x = await ask("pause", {}, me, "77"); await expect(decideAction(org, me, x.id, true)).rejects.toThrow(/second person/); await decideAction(org, me, x.id, false); await one("update brands set require_second_approver=false where id=$1 returning id", [B()]); expect(mock.log).toHaveLength(0);
   });
   it("automation runs only approved rules in automation mode and stops at once", async () => {
@@ -106,4 +118,64 @@ describe("AI and reports", () => {
   it("concepts are schema-checked", async () => expect((await generateConcepts(m(), brand, "hooks", 1)).concepts[0].title).toBe("T"));
   it("stops at the plan's AI limit", async () => { await withOrg(org, (q) => q("insert into ai_analysis_history(org_id,kind,prompt_version,model,input_tokens) values($1,'x','x','x',5000000)", [org])); await expect(chat(m(), brand, [{ role: "user", content: "x" }])).rejects.toThrow(/plan allows/); });
   it("builds monthly PDF and Excel files", async () => { const r = await withOrg(org, (q) => buildReport(q, brand, "monthly", reportSpan("monthly", brand.timezone))); expect((await reportPdf(r)).subarray(0, 4).toString()).toBe("%PDF"); expect((await reportXlsx(r)).subarray(0, 2).toString()).toBe("PK"); });
+});
+
+describe("growth modules", () => {
+  it("customers and orders: only complete histories count, and the parts add up", async () => {
+    const c = await withOrg(org, (q) => customerInsight(q, B())), o = await withOrg(org, (q) => orderInsight(q, B(), { since: "2000-01-01", until: "2100-01-01" }));
+    const n = await one("select count(*) n, count(*) filter (where cancelled_at is not null) x from orders where brand_id=$1 and not is_test", [B()]); expect(o.all_orders).toBe(n.n); expect(o.cancelled).toBe(n.x); expect(c.customers + c.unknown).toBe((await one("select count(*) n from customers where brand_id=$1", [B()])).n);
+    expect((await withOrg(org2, (q) => customerInsight(q, B()))).customers).toBe(0);
+  });
+  it("checkout: payment success leaves cash on delivery out, and missing data is null", async () => {
+    const id = (await one("insert into orders(org_id,brand_id,external_id,name,processed_at,date,gross_sales,net_sales,total,currency) values($1,$2,'pay1','#P1','2020-01-05','2020-01-05',100,100,100,'INR') returning id", [org, B()])).id;
+    await withOrg(org, async (q) => { for (const [e, g, s] of [["a", "razorpay", "SUCCESS"], ["b", "razorpay", "FAILURE"], ["c", "razorpay", "SUCCESS"], ["d", "Cash on Delivery (COD)", "SUCCESS"]]) await q("insert into payment_transactions(org_id,brand_id,order_id,external_id,kind,status,gateway,amount,date) values($1,$2,$3,$4,'SALE',$5,$6,100,'2020-01-05')", [org, B(), id, e, s, g]); });
+    const r = { key: "custom", since: "2020-01-05", until: "2020-01-05", days: 1, prevSince: "2020-01-04", prevUntil: "2020-01-04" } as any, c = await withOrg(org, (q) => checkoutInsight(q, B(), r)); expect(c.now.attempts).toBe(3); expect(c.now.success).toBeCloseTo(2 / 3); expect(c.now.completion).toBeNull(); expect(c.prev.success).toBeNull(); await withOrg(org, (q) => q("delete from orders where id=$1", [id]));
+  });
+  it("offers: worked out by hand", () => {
+    const base = { type: "bundle", price: 449, unit_cost: 105, variable_cost: 90, units_bought: 2, discount_amount: 100, expected_cpa: 210 }, r = evaluateOffer(base); expect(r.revenue).toBe(798); expect(r.contribution).toBe(498); expect(r.afterAds).toBe(288); expect(r.baseContribution).toBe(254); expect(r.verdict).toBe("Profitable");
+    expect(evaluateOffer({ ...base, unit_cost: null })).toMatchObject({ verdict: "Incomplete", contribution: null }); expect(evaluateOffer({ ...base, type: "bogo", units_bought: 1, units_free: 1, discount_amount: null })).toMatchObject({ contribution: 149, afterAds: -61, verdict: "Loses money" });
+  });
+  it("budget scenarios keep every cut, differ only in raises, and respect the cap", () => {
+    const mk = (id: string, value: number) => recommend({ row: { id, name: id, platform: "meta", status: "ACTIVE", objective: "OUTCOME_SALES", spend: 30000, purchases: 200, value, daily_budget: 1000, frequency_7d: 1 }, days: 30, targetRoas: 3, breakEven: 2, targetCpa: 400, aov: value / 200, maxStepPct: 20, adSetBudget: null, learning: false, daysSinceChange: null, recent: { spend: 7000, value: 0 }, before: { spend: 7000, value: 0 }, stockOk: true, currency: "INR" });
+    const recs = [mk("good", 180000), mk("bad", 70000)]; expect(recs.map((r) => r.classification)).toEqual(["Scale", "Reduce"]); const s = scenarios(recs, null, 20); expect(s.map((x) => x.budget)).toEqual([1800, 2000, 2240]); expect(s[2].high! > s[1].high! && s[1].high! > s[0].high!).toBe(true); expect(scenarios(recs, 1900, 20).map((x) => x.budget)).toEqual([1800, 1900, 1900]);
+  });
+  it("Today and the full audit answer from data, and a brand without data invents nothing", async () => {
+    const t = await withOrg(org, (q) => today(q, brand)); expect(t.actions.every((a) => a.why && a.href.startsWith("/"))).toBe(true); const steps = (await withOrg(org, (q) => fullAudit(q, brand, "30d"))).steps; expect(steps).toHaveLength(12);
+    const empty = await one("insert into brands(org_id,name) values($1,'Empty') returning *", [org]), e = await withOrg(org, (q) => today(q, empty)); expect(e.brief).toEqual([]); expect(e.actions).toEqual([]); expect(e.opportunity).toBeNull(); expect(e.week.revenue).toBeNull();
+    const es = (await withOrg(org, (q) => fullAudit(q, empty, "30d"))).steps; expect(es.filter((x) => x.status === "done").map((x) => x.name)).toEqual([]);
+  });
+  it("a workflow acts once a day, never touches an ad platform, and logs its evidence", async () => {
+    const w = await one("insert into workflows(org_id,brand_id,name,trigger_kind,params,actions,schedule,enabled) values($1,$2,'W','roas_below','{\"value\":100000}','[\"alert\",\"task\"]','hourly',true) returning *", [org, B()]); mock.log.length = 0;
+    await runWorkflow(org, brand, w, { isDemo: false }); await runWorkflow(org, brand, w, { isDemo: false }); expect((await one("select count(*) n from tasks where brand_id=$1 and title like '%W%'", [B()])).n).toBeLessThanOrEqual(1); const runs = await withOrg(org, (q) => q("select * from workflow_runs where workflow_id=$1", [w.id])); expect(runs[0].matched).toBe(true); expect(runs[0].evidence).toMatch(/ROAS/i); expect(mock.log.filter((l) => /meta|google/.test(l.path))).toHaveLength(0);
+  });
+  it("page check finds what is there, and unknown is not failed", async () => {
+    const html = `<html lang="en"><head><title>Ubtan Face Wash for daily use</title><meta name="viewport" content="width=device-width"><script type="application/ld+json">{"@type":"Product"}</script></head><body><h1>Ubtan</h1><button>Add to cart</button><img src="a.jpg"></body></html>`; process.env.PAGE_FETCH_MOCK = html;
+    const r = await auditPage((f) => withOrg(org, f), org, B(), "https://brand.in/p", user); expect(r.error ?? null).toBeNull(); const p = await one("select * from page_audits where brand_id=$1 order by created_at desc limit 1", [B()]); expect(p.score).toBeGreaterThan(0); expect(p.checks.find((c: Row) => c.name === "Meta description").ok).toBe(false); expect(p.checks.find((c: Row) => c.name === "Page title").ok).toBe(true); delete process.env.PAGE_FETCH_MOCK;
+  });
+  it("asks Shopify for instant order updates once, and only with a public https address", async () => {
+    const { env } = await import("../lib/env"), old = env().APP_URL; env().APP_URL = "https://app.example"; try { mock.log.length = 0; await runSync(org, ints.shopify, "manual", 2); expect(mock.state.topics).toEqual(["ORDERS_CREATE", "ORDERS_UPDATED", "PRODUCTS_UPDATE", "APP_UNINSTALLED"]); const made = mock.log.filter((l) => l.body?.query?.includes("webhookSubscriptionCreate(")); expect(made[0].body.variables.input.uri).toBe("https://app.example/api/webhooks/shopify"); await runSync(org, ints.shopify, "manual", 2); expect(mock.state.topics).toHaveLength(4); } finally { env().APP_URL = old; }
+  });
+  it("Excel imports match CSV, and a file that expands too far is refused", async () => {
+    const { xlsxToCsv } = await import("../lib/import"), { default: Excel } = await import("exceljs"), wb = new Excel.Workbook(), ws = wb.addWorksheet("x"); ws.addRow(["Date", "Campaign name", "Spend"]); ws.addRow([new Date("2026-12-01T00:00:00Z"), 'A, "B"', 12.5]); expect(await xlsxToCsv(Buffer.from(await wb.xlsx.writeBuffer()))).toBe('Date,Campaign name,Spend\n2026-12-01,"A, ""B""",12.5');
+    const { deflateRawSync } = await import("node:zlib"), z = deflateRawSync(Buffer.alloc(90_000_000)), h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50); const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50); c.writeUInt16LE(8, 10); c.writeUInt32LE(z.length, 20); const e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50); e.writeUInt16LE(1, 10); e.writeUInt32LE(30 + z.length, 16);
+    await expect(xlsxToCsv(Buffer.concat([h, z, c, e]))).rejects.toThrow(/too large/); await expect(xlsxToCsv(Buffer.from("nope"))).rejects.toThrow(/not a readable/);
+  });
+  it("Search Console rows can be matched by hand", async () => {
+    const u = { userId: user, email: "a@b.co" }, imp = (t: string, m?: Record<string, string>) => withOrg(org, (q) => importCsv(q, brand, "search_console", t, u, m)), csv = "Day,Term,C,I,P\n2026-12-01,ubtan,3,40,6.5\n"; await expect(imp(csv)).rejects.toMatchObject({ detail: { missing: expect.any(Array) } });
+    const r = await imp(csv, { date: "Day", query: "Term", clicks: "C", impressions: "I", position: "P" }); expect(r.rows).toBe(1); expect(await one("select clicks,position from search_performance where query='ubtan'")).toMatchObject({ clicks: 3, position: 6.5 });
+  });
+  it("AI copy is saved as drafts and checked against banned claims; agents keep their evidence", async () => {
+    await withOrg(org, (q) => q("delete from ai_analysis_history where kind='x'")); await withOrg(org, (q) => q("insert into brand_profiles(brand_id,org_id,prohibited_claims) values($1,$2,'[\"burns fat\"]')", [B(), org])); const m = { orgId: org, brandId: B(), userId: user, kind: "copy", version: "copy-1" } as any, none = { cta: [], keyword: [], sitelink: [], callout: [], product_title: [], bullet: [] };
+    mock.state.reply = { primary_text: ["Drink that burns fat", "Two minutes, one can"], headline: ["Hello"], description: [], ...none, angle: "a", reasoning: "r" }; const r = await writeCopy(m, brand, { platform: "meta", productId: null, persona: "", angle: "", offer: "", funnel: "MOFU", note: "" }); expect(r).toMatchObject({ saved: 3, flagged: 1 }); expect((await one("select count(*) n from copy_library where status<>'draft'")).n).toBe(0);
+    mock.state.reply = { summary: "s", findings: [{ title: "t", evidence: "e", recommendation: "r", impact: "i", confidence: "high" }], missing_data: [] }; await runAgent({ ...m, kind: "agent" }, brand, "data", resolveRange({ range: "7d" }, brand.timezone)); mock.state.reply = null; const a = await one("select status,evidence,output from agent_runs order by created_at desc limit 1"); expect(a.status).toBe("success"); expect(Object.keys(a.evidence).length).toBeGreaterThan(0); expect(a.output.findings).toHaveLength(1);
+  });
+  it("a campaign with a banned claim cannot pass the launch checks", async () => {
+    const ad = { name: "Ad", primaryText: "This BURNS FAT", headline: "H", url: "https://brand.in/p", utm: "utm_source=a&utm_medium=b&utm_campaign=c", imageUrl: "https://brand.in/i.jpg", cta: "SHOP_NOW" }, s = Spec.parse({ platform: "meta", name: "Launch", objective: "Sales", funnel: "TOFU", url: "https://brand.in/p", dailyBudget: 100, integrationId: ints.meta, pageId: "5", pixelId: "6", ads: [ad] });
+    const v = await withOrg(org, (q) => validateSpec(q, brand, s, false)); expect(v.passed).toBe(false); expect(v.checks.find((c) => /may not make/.test(c.name))!.ok).toBe(false);
+  });
+  it("brand workspaces start with facts only and stay apart", async () => {
+    for (const t of TEMPLATES) { const b = await one("insert into brands(org_id,name) values($1,$2) returning id", [org, t.name]); await withOrg(org, (q) => applyTemplate(q, b.id, t.key, user)); expect((await one("select count(*) n from daily_ad_metrics where brand_id=$1", [b.id])).n + (await one("select count(*) n from orders where brand_id=$1", [b.id])).n).toBe(0); expect((await one("select positioning p from brand_profiles where brand_id=$1", [b.id])).p).toBeTruthy(); }
+    expect((await one("select count(*) n from personas p join brands b on b.id=p.brand_id where b.name='RAVE' and p.name='Coffee replacer'")).n).toBe(0);
+    await expect(withOrg(org2, (q) => q("insert into personas(org_id,brand_id,name) values($1,$2,'x')", [org2, B()]))).rejects.toThrow(/foreign key/);
+  });
 });

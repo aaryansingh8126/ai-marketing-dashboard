@@ -1,30 +1,37 @@
 @import "tailwindcss";
 @theme {
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --color-page: #f9f9f9; --color-surface: #ffffff; --color-ink: #191919; --color-sub: #666666; --color-line: #e7e7e7;
-  --color-brand: #1f6fcb; --color-brand-soft: #eaf2fc; --color-good: #006c10; --color-good-soft: #e8f5ea;
-  --color-warn: #7a5200; --color-warn-soft: #fdf3dc; --color-serious: #a13d0b; --color-serious-soft: #fdeee5; --color-bad: #b3261e; --color-bad-soft: #fcebea;
+  --font-sans: "IBM Plex Sans", "Segoe UI", Roboto, sans-serif;
+  --font-cond: "IBM Plex Sans Condensed", "IBM Plex Sans", "Arial Narrow", sans-serif;
+  --color-page: #f4f5f2; --color-surface: #ffffff; --color-ink: #16191d; --color-sub: #59616c; --color-line: #daddd7; --color-rule: #16191d;
+  --color-brand: #1b2a41; --color-brand-soft: #e8ecf2; --color-mark: #e8a317; --color-good: #1a6b34; --color-good-soft: #e6f2e9;
+  --color-warn: #7a5200; --color-warn-soft: #fbf1d9; --color-serious: #a13d0b; --color-serious-soft: #fbeade; --color-bad: #a8231c; --color-bad-soft: #fae9e7;
+  --radius-md: 3px; --radius-lg: 3px; --radius-xl: 4px;
 }
 @layer base {
   * { border-color: var(--color-line); }
-  body { background: var(--color-page); color: var(--color-ink); font-size: 14px; -webkit-font-smoothing: antialiased; }
+  html { scrollbar-gutter: stable; }
+  body { background: var(--color-page); color: var(--color-ink); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { text-wrap: balance; }
   button, summary, select, [role="button"] { cursor: pointer; }
   button:disabled { cursor: not-allowed; opacity: .55; }
   :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
   dialog { margin: auto; }
-  dialog::backdrop { background: rgb(0 0 0 / .35); }
-  table { font-variant-numeric: tabular-nums; }
+  dialog::backdrop { background: rgb(22 25 29 / .45); }
+  table, .fig { font-variant-numeric: tabular-nums; }
 }
 @layer components {
-  .btn { @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-[13px] font-medium transition-colors; }
-  .btn-primary { @apply border-brand bg-brand text-white hover:bg-[#195ba8]; }
-  .btn-secondary { @apply bg-surface text-ink hover:bg-page; }
-  .btn-danger { @apply border-bad bg-bad text-white hover:bg-[#8f1e18]; }
-  .btn-ghost { @apply border-transparent text-sub hover:bg-page hover:text-ink; }
-  .field { @apply w-full rounded-lg border bg-surface px-3 py-2 text-[14px] outline-none focus:border-brand; }
+  .btn { @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 py-1.5 text-[13px] font-medium transition-colors; }
+  .btn-primary { @apply border-brand bg-brand text-white hover:bg-[#2b4060]; }
+  .btn-secondary { @apply border-[#c3c8c0] bg-surface text-ink hover:border-brand; }
+  .btn-danger { @apply border-bad bg-bad text-white hover:bg-[#861a14]; }
+  .btn-ghost { @apply border-transparent text-sub hover:bg-brand-soft hover:text-ink; }
+  .field { @apply w-full rounded-md border border-[#c3c8c0] bg-surface px-3 py-2 text-[14px] outline-none focus:border-brand; }
   .label { @apply mb-1 block text-[13px] font-medium; }
   .hint { @apply mt-1 text-xs text-sub; }
-  .th { @apply whitespace-nowrap border-b px-3 py-2 text-left text-xs font-medium text-sub; }
+  .th { @apply whitespace-nowrap border-b border-rule/70 px-3 py-2 text-left font-cond text-[13px] font-medium text-sub; }
   .td { @apply border-b px-3 py-2.5 align-top; }
+  .link { @apply font-medium text-brand underline decoration-line underline-offset-3 hover:decoration-brand; }
 }
 @media (max-width: 640px) { .field { font-size: 16px; } }
+@media print { aside, header, .no-print { display: none !important; } body { background: #fff; } main { max-width: none !important; padding: 0 !important; } .print-pad { padding-left: 0 !important; } details { break-inside: avoid; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: 0s !important; } }

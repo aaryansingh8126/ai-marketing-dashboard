@@ -38,3 +38,25 @@ export async function checkUrl(url: string, hops = 5): Promise<{ ok: boolean; st
     return res.status >= 200 && res.status < 300 ? { ok: true, status: res.status, finalUrl: url, ms: Date.now() - t0 } : fail(`HTTP ${res.status}`, res.status);
   } catch (e) { return fail((e as Error).message || "Could not connect"); }
 }
+
+export interface Page { status: number; finalUrl: string; html: string; bytes: number; ms: number; truncated: boolean }
+/** Reads one public HTML page with the same address checks as checkUrl. Bodies are cut at 2 MB. */
+export async function fetchPage(url: string, hops = 5): Promise<Page> {
+  const t0 = Date.now(); let u: URL; try { u = new URL(url); } catch { throw new Error("Not a valid URL"); }
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("Unsupported protocol");
+  if (process.env.PAGE_FETCH_MOCK && process.env.NODE_ENV === "test") return { status: 200, finalUrl: url, html: process.env.PAGE_FETCH_MOCK, bytes: process.env.PAGE_FETCH_MOCK.length, ms: 1, truncated: false };
+  const host = u.hostname.replace(/^\[|\]$/g, ""), addrs = isIP(host) ? [{ address: host, family: isIP(host) }] : await lookup(host, { all: true }).catch(() => { throw new Error("The website address was not found"); });
+  if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) throw new Error("Address is not public");
+  const a = addrs[0], lib = u.protocol === "https:" ? https : http, MAX = 2_000_000;
+  const r = await new Promise<Page & { location?: string }>((ok, no) => {
+    const req = lib.get(u, { timeout: 15_000, headers: { "User-Agent": "Mozilla/5.0 (compatible; GrowthOS page check)", Accept: "text/html", "Accept-Encoding": "identity" }, lookup: ((_h: string, o: any, cb: any) => (o?.all ? cb(null, [a]) : cb(null, a.address, a.family))) as any }, (m) => {
+      const chunks: Buffer[] = []; let n = 0, cut = false; const done = () => ok({ status: m.statusCode ?? 0, finalUrl: url, html: Buffer.concat(chunks).toString("utf8"), bytes: n, ms: Date.now() - t0, truncated: cut, location: m.headers.location });
+      if ((m.statusCode ?? 0) >= 300 && (m.statusCode ?? 0) < 400) { done(); m.destroy(); return; }
+      if (!/html/i.test(m.headers["content-type"] ?? "")) { m.destroy(); return no(new Error("This address does not return a web page")); }
+      m.on("data", (b: Buffer) => { n += b.length; chunks.push(b); if (n > MAX) { cut = true; done(); m.destroy(); } }); m.on("end", done); m.on("error", (e) => (cut ? undefined : no(e)));
+    });
+    const kill = setTimeout(() => req.destroy(new Error("Timed out after 25 seconds")), 25_000); req.on("close", () => clearTimeout(kill)); req.on("timeout", () => req.destroy(new Error("Timed out after 15 seconds"))); req.on("error", no);
+  });
+  if (r.status >= 300 && r.status < 400 && r.location) { if (!hops) throw new Error("Too many redirects"); return { ...(await fetchPage(new URL(r.location, u).href, hops - 1)), ms: Date.now() - t0 }; }
+  return r;
+}

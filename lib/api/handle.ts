@@ -6,6 +6,7 @@ import { AppError } from "../errors";
 import { env } from "../env";
 import { redis } from "../jobs";
 import { PlatformError } from "../connectors/http";
+import { PERMISSIONS, ROLES } from "../roles";
 import { ROUTES, type C } from "./routes";
 
 const json = (v: unknown, status = 200, h = {}) => Response.json(v, { status, headers: { "Cache-Control": "no-store", ...h } });
@@ -27,7 +28,7 @@ export async function handle(req: Request, path: string[]): Promise<Response> {
     if (req.method !== "GET") { if (!sameOrigin(req)) throw new AppError("Request blocked: wrong origin", 403); }
     for (const [k, v] of Object.entries(params)) if ((k === "id" || k === "creativeId") && !/^[0-9a-f-]{36}$/i.test(v)) throw new AppError("Not found", 404);
     const s = await getSession(), ip = req.headers.get("x-forwarded-for")?.split(",").pop()?.trim() ?? "local";
-    if (route.role !== "public") { if (!s) throw new AppError("Sign in to continue.", 401); if (!can(s, route.role)) throw new AppError(`This needs the ${route.role} role or higher.`, 403); }
+    if (route.role !== "public") { if (!s) throw new AppError("Sign in to continue.", 401); if (!can(s, route.role)) throw new AppError(`Your role (${ROLES[s!.role].label}) does not allow this. It needs the "${PERMISSIONS[route.role]}" permission.`, 403); }
     let body: any; if (req.method !== "GET" && req.method !== "DELETE") { const text = await req.text(); if (text.length > 21_000_000) throw new AppError("The file is over 20 MB.", 413); try { body = text ? JSON.parse(text) : {}; } catch { throw new AppError("Invalid JSON"); } if (route.body) body = route.body.parse(body); }
     // Sign-in attempts are also limited per email, so changing IP address does not help. The address limit is five times higher, because an office shares one.
     if (route.limit) for (const [k, max] of (route.role === "public" ? [[ip, route.limit[0] * 5], ...(body?.email ? [[body.email, route.limit[0]]] : [])] : [[s!.orgId, route.limit[0]]]) as [string, number][]) if (await limited(`${route.p}:${k}`, [max, route.limit[1]])) return json({ error: "Too many requests. Try again later." }, 429, { "Retry-After": String(route.limit[1]) });

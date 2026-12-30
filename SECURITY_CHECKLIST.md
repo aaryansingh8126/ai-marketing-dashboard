@@ -1,4 +1,21 @@
-# Security
+# Security checklist
+
+| Check | State |
+| --- | --- |
+| One organization cannot read or change another's data | Tested on every brand route |
+| Every route checks a permission | Tested on every route |
+| Tokens encrypted, never sent to the browser | Done |
+| No secrets in the repository | Searched before each push |
+| Writes need the right origin | Tested |
+| Webhooks need a valid signature | Tested |
+| Pages opened by the server must be public addresses | Tested |
+| Excel files that unpack too far are refused | Tested |
+| AI cannot change anything | Done: read-only tools |
+| Two-factor sign-in, password reset | **Not built** |
+| Outside security test | **Not done** |
+| Real platform tokens handled in production | **Not tried** |
+
+## Details
 
 **Separate organizations.** The organization comes from the session, never from the request. PostgreSQL row level security is forced on every table with `org_id`, so a query that forgets a filter still returns nothing from another organization.
 
@@ -6,19 +23,19 @@
 
 **Sign-in.** Passwords are hashed with scrypt. Sessions are random, stored hashed, HttpOnly and SameSite=Lax, and Secure on https. Signing out ends the session on the server. Sign-in is limited to 10 wrong attempts per email and 50 attempts per address in 15 minutes. There is no password reset by email and no two-factor sign-in yet.
 
-**Requests.** Every write needs a matching `Origin`. `PROXY_ORIGINS` accepts another one only when the browser also marks the request as same-origin; leave it empty outside Codespaces. Every route has a minimum role and a strict input schema. OAuth uses a one-time state tied to the user, and Shopify callbacks are checked with their signature.
+**Requests.** Every write needs a matching `Origin`. `PROXY_ORIGINS` accepts another one only when the browser also marks the request as same-origin; leave it empty outside Codespaces. Every route needs a permission and a strict input schema. OAuth uses a one-time state tied to the user, and Shopify callbacks are checked with their signature.
 
 **Links and files.** Before the server opens a landing page or image address, it refuses private, local and cloud-metadata addresses, also after redirects. CSV exports neutralise cells that a spreadsheet would run as a formula.
 
 **AI.** The assistant has read-only tools limited to the current brand. It has no tool that can change anything. Store text, reviews and ad copy are passed as data, and its answers are shown as text, never as HTML. Customer names, emails, phone numbers and addresses are not stored by this app and so are not sent to the AI.
 
-**Ad accounts.** New brands are Read-only. See "Changing a live ad account" in [ARCHITECTURE.md](ARCHITECTURE.md). The demo cannot send anything.
+**Ad accounts.** New brands are in Analysis Only mode. See "Changing a live ad account" in [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md). The demo cannot send anything.
 
 **Activity log.** Approvals, changes, settings and connections are recorded. The database refuses edits and deletions of the log.
 
 ## Known items
 
-- `npm audit` reports `unzipper` and `uuid` inside `exceljs`. They matter when opening Excel files; this app only writes them. Check again when `exceljs` is updated.
+- `npm audit` reports `unzipper` and `uuid` inside `exceljs`. The app opens Excel files with a different part of `exceljs` that does not use `unzipper`, and refuses files that unpack to more than 80 MB. Check again when `exceljs` is updated.
 - Pages allow inline scripts, which Next.js needs without a per-request nonce.
 - Have an outside security test done before you sell this to other companies.
 

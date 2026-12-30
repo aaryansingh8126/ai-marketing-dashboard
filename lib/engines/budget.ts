@@ -76,3 +76,19 @@ export async function budgetPlan(q: Q, c: Ctx) {
   }
   return { recs, totals };
 }
+
+export interface Scenario { key: "conservative" | "balanced" | "aggressive"; name: string; rule: string; budget: number; low: number | null; high: number | null; risk: string }
+/**
+ * Three ways to use the same verdicts. Cuts are identical in all of them; only the pace of raises differs. Extra spend is assumed to
+ * return 60-90% of the average (first raise) and 45-80% (second raise). Sales are the platform's own claims, so totals are ranges to compare, never a forecast.
+ */
+export function scenarios(recs: BudgetRec[], cap: number | null, stepPct: number): Scenario[] {
+  const on = recs.filter((r) => isActive(r.campaign.status) && r.budget != null), step = stepPct / 100;
+  const make = (key: Scenario["key"], name: string, rule: string, risk: string, raise: (r: BudgetRec) => number): Scenario => {
+    const next = on.map((r) => (r.classification === "Scale" ? raise(r) : r.recommended!)); let over = cap ? next.reduce((a, b) => a + b, 0) - cap : 0;
+    on.forEach((r, i) => { if (over > 0 && r.classification === "Scale") { const c = Math.min(over, next[i] - r.budget!); next[i] -= c; over -= c; } });
+    let low = 0, high = 0, known = 0; on.forEach((r, i) => { if (!r.interval || !r.budget) return; known++; const ratio = next[i] / r.budget, first = Math.min(Math.max(ratio - 1, 0), step), second = Math.max(0, ratio - 1 - step); low += r.dailySpend * r.interval[0] * (Math.min(1, ratio) + first * 0.6 + second * 0.45); high += r.dailySpend * r.interval[1] * (Math.min(1, ratio) + first * 0.9 + second * 0.8); });
+    return { key, name, rule, risk, budget: Math.round(next.reduce((a, b) => a + b, 0)), low: known ? low : null, high: known ? high : null };
+  };
+  return [make("conservative", "Conservative", "Make the cuts and pauses. Raise nothing.", "Low", (r) => r.budget!), make("balanced", "Balanced", `Make the cuts, and raise the proven campaigns once by up to ${stepPct}%.`, "Medium", (r) => r.recommended!), make("aggressive", "Aggressive", `Make the cuts, raise by ${stepPct}%, wait 3 days, and raise again only if the first raise held.`, "High", (r) => Math.round(r.budget! * (1 + step) ** 2))];
+}

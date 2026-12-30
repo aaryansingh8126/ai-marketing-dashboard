@@ -7,6 +7,7 @@ import { loadContext } from "../engines/common";
 import { creativeLists, patterns } from "../engines/creative";
 import { structured, type AiMeta } from "./client";
 import { data, PROMPTS } from "./prompts";
+import { brandMemory } from "../brand-memory";
 
 const pts = z.object({ points: z.number(), reason: z.string() });
 const Score = z.object({ hook: pts, visual: pts.nullable(), persona_relevance: pts, product_clarity: pts, offer_cta: pts, copy: pts, funnel_fit: pts, strengths: z.array(z.string()), improvements: z.array(z.string()),
@@ -46,7 +47,7 @@ export async function brandFacts(orgId: string, brand: Row, productId?: string) 
   return withOrg(orgId, async (q) => {
     const c = await loadContext(q, brand, resolveRange({ range: "90d" }, brand.timezone)), l = creativeLists(c.ads, c, []), keep = (a: Row) => ({ name: a.name, hook: a.hook, angle: a.angle, format: a.format, persona: a.persona, headline: a.headline, primary_text: a.primary_text, roas: a.roas, purchases: a.purchases });
     const products = await q("select p.title,p.description,p.url,p.product_type,(select min(price) from product_variants v where v.product_id=p.id) price from product_catalog p where brand_id=$1 and ($2::uuid is null or id=$2) and coalesce(status,'ACTIVE')='ACTIVE' limit 15", [brand.id, productId ?? null]);
-    return { brand: brand.name, currency: brand.currency, website: brand.website, guidelines: brand.guidelines, offers: brand.offers, personas: brand.personas, real_reviews: brand.reviews, products, proven_winners: l.lists.Winners.map(keep), proven_failures: l.ads.filter((a) => a.verdict === "underperforming").slice(0, 8).map(keep), patterns: patterns(c.ads).filter((p) => p.enough).slice(0, 10) };
+    return { brand: brand.name, brand_memory: await brandMemory(q, brand), currency: brand.currency, website: brand.website, guidelines: brand.guidelines, offers: brand.offers, personas: brand.personas, real_reviews: brand.reviews, products, proven_winners: l.lists.Winners.map(keep), proven_failures: l.ads.filter((a) => a.verdict === "underperforming").slice(0, 8).map(keep), patterns: patterns(c.ads).filter((p) => p.enough).slice(0, 10) };
   });
 }
 export async function generateConcepts(m: AiMeta, brand: Row, type: keyof typeof CONCEPTS, count: number, productId?: string, note?: string) {

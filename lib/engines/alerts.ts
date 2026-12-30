@@ -15,10 +15,10 @@ export async function detectAlerts(q: Q, brand: Row): Promise<AlertSpec[]> {
   const fresh = (p: string[]) => c.integrations.some((i) => p.includes(i.platform) && i.data_through && i.data_through >= y);
   const last = days[days.length - 1], base = days.slice(0, -1), avg = (k: string) => base.reduce((a, d) => a + d[k], 0) / base.length;
   if (fresh(["meta", "google"]) && avg("spend") > 0 && last.spend > avg("spend") * 1.5) out.push({ key: "spend-up", level: last.spend > avg("spend") * 2 ? "critical" : "high", title: "Ad spend jumped", evidence: `${money(last.spend, cur)} on ${y}; 14-day average ${money(avg("spend"), cur)}.`, action: "Check recent budget changes and new campaigns." });
-  if (brand.daily_budget_cap && last.spend > brand.daily_budget_cap) out.push({ key: "cap", level: "critical", title: "Daily spend is over your cap", evidence: `${money(last.spend, cur)} on ${y}; cap ${money(brand.daily_budget_cap, cur)}.`, action: "Lower budgets in Budget Planner, or raise the cap in Settings." });
+  if (brand.daily_budget_cap && last.spend > brand.daily_budget_cap) out.push({ key: "cap", level: "critical", title: "Daily spend is over your cap", evidence: `${money(last.spend, cur)} on ${y}; cap ${money(brand.daily_budget_cap, cur)}.`, action: "Lower budgets in Budget planner, or raise the cap in Settings." });
   const sd = Math.sqrt(base.reduce((a, d) => a + (d.sales - avg("sales")) ** 2, 0) / base.length);
   if (fresh(["shopify"]) && avg("sales") > 0 && last.sales < avg("sales") - 2 * sd && last.sales < avg("sales") * 0.7) out.push({ key: "rev-down", level: last.sales < avg("sales") * 0.4 ? "critical" : "high", title: "Shopify revenue dropped", evidence: `${money(last.sales, cur)} on ${y}; 14-day average ${money(avg("sales"), cur)}.`, action: "Place a test order, then check stock and paused campaigns." });
-  if (brand.target_roas && c.kpi.blendedRoas != null && c.kpi.blendedRoas < brand.target_roas) out.push({ key: "roas", level: c.breakEven && c.kpi.blendedRoas < c.breakEven ? "critical" : "high", title: "Blended ROAS is below target", evidence: `${x(c.kpi.blendedRoas)} over 7 days; target ${x(brand.target_roas)}.`, action: "Open Leak Detection and fix the top item." });
+  if (brand.target_roas && c.kpi.blendedRoas != null && c.kpi.blendedRoas < brand.target_roas) out.push({ key: "roas", level: c.breakEven && c.kpi.blendedRoas < c.breakEven ? "critical" : "high", title: "Blended ROAS is below target", evidence: `${x(c.kpi.blendedRoas)} over 7 days; target ${x(brand.target_roas)}.`, action: "Open Leaks and fix the top item." });
   if (c.targetCpa) for (const k of c.campaigns.filter((k) => isActive(k.status) && isSales(k) && k.purchases != null && k.spend > 0)) {
     const e = k.spend / c.targetCpa, p = poissonCdf(k.purchases, e);
     if (k.purchases === 0 && e >= 3) out.push({ key: `zero:${k.id}`, level: "critical", title: `${k.name}: spending with no purchases`, evidence: `${money(k.spend, cur)} in 7 days, 0 purchases (about ${e.toFixed(1)} expected).`, action: "Check the page and tracking, then pause." });
@@ -37,7 +37,7 @@ export async function detectAlerts(q: Q, brand: Row): Promise<AlertSpec[]> {
     const hours = i.last_success_at ? (Date.now() - new Date(i.last_success_at).getTime()) / 3.6e6 : null;
     if (i.status === "reauth_required") out.push({ key: `auth:${i.id}`, level: "critical", title: `${i.platform} needs to be reconnected`, evidence: i.last_error ?? "The platform rejected the saved access.", action: "Open Integrations and reconnect." });
     else if (i.status === "error" || (i.status === "connected" && hours != null && hours > 24)) out.push({ key: `sync:${i.id}`, level: "high", title: `${i.platform} data is not updating`, evidence: i.last_error ?? `Last successful sync was ${Math.round(hours ?? 0)} hours ago.`, action: "Open Integrations and read the sync log." });
-    if (i.platform === "meta" && i.token_expires_at && todayIn(brand.timezone, new Date(i.token_expires_at)) <= addDays(today, 7)) out.push({ key: `expiry:${i.id}`, level: "medium", title: "Meta access expires soon", evidence: `Expires ${new Date(i.token_expires_at).toISOString().slice(0, 10)}. Meta does not allow silent renewal.`, action: "Reconnect Meta on the Integrations page." });
+    if (i.platform === "meta" && i.token_expires_at && todayIn(brand.timezone, new Date(i.token_expires_at)) <= addDays(today, 7)) out.push({ key: `expiry:${i.id}`, level: "medium", title: "Meta access expires soon", evidence: `Expires ${new Date(i.token_expires_at).toISOString().slice(0, 10)}. Meta does not allow silent renewal.`, action: "Reconnect Meta under Data sources." });
   }
   return [...new Map(out.map((a) => [a.key, a])).values()];
 }
@@ -50,6 +50,6 @@ export async function saveAlerts(q: Q, brandId: string, specs: AlertSpec[]) {
       on conflict (brand_id,key) where status='open' do update set level=excluded.level,title=excluded.title,evidence=excluded.evidence,action=excluded.action,last_seen_at=now() returning *,(xmax=0) is_new`, [q.orgId, brandId, a.key, a.level, a.title, a.evidence, a.action]);
     if (r!.is_new) fresh.push(r!);
   }
-  await q("update alerts set status='resolved',resolved_at=now() where brand_id=$1 and status='open' and not (key = any($2))", [brandId, specs.map((s) => s.key)]);
+  await q("update alerts set status='resolved',resolved_at=now() where brand_id=$1 and status='open' and key not like 'workflow:%' and not (key = any($2))", [brandId, specs.map((s) => s.key)]);
   return fresh;
 }

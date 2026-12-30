@@ -8,7 +8,6 @@ const SCOPE = { google: "https://www.googleapis.com/auth/adwords", ga4: "https:/
 export function googleAuthUrl(kind: "google" | "ga4", state: string, redirect: string) {
   const e = env();
   if (!e.GOOGLE_CLIENT_ID || !e.GOOGLE_CLIENT_SECRET) throw new AppError("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured on the server.", 503);
-  if (kind === "google" && !e.GOOGLE_ADS_DEVELOPER_TOKEN) throw new AppError("GOOGLE_ADS_DEVELOPER_TOKEN is not configured on the server.", 503);
   return `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: e.GOOGLE_CLIENT_ID, redirect_uri: redirect, state, response_type: "code", scope: SCOPE[kind], access_type: "offline", prompt: "consent" })}`;
 }
 const tokenCall = (form: Record<string, string>, idempotent = false) => call(env().GOOGLE_TOKEN_URL, { platform: "google", method: "POST", idempotent, form: { client_id: env().GOOGLE_CLIENT_ID!, client_secret: env().GOOGLE_CLIENT_SECRET!, ...form }, parseError: (b) => (b?.error ? { message: `Google sign-in: ${b.error_description ?? b.error}`, reauth: b.error === "invalid_grant" } : null) });
@@ -23,7 +22,8 @@ export async function googleRefresh(c: Creds): Promise<Creds> {
 }
 
 const parseError = (b: any) => { const e = Array.isArray(b) ? b[0]?.error : b?.error; if (!e) return null; const d = e.details?.flatMap((x: Row) => x.errors ?? []) ?? []; return { message: `Google Ads: ${d.map((x: Row) => x.message).join("; ") || e.message}`, reauth: e.status === "UNAUTHENTICATED", retry: e.status === "RESOURCE_EXHAUSTED" && !d.some((x: Row) => x.errorCode?.quotaError === "RESOURCE_EXHAUSTED") }; };
-const headers = (t: string, login?: string) => ({ Authorization: `Bearer ${t}`, "developer-token": env().GOOGLE_ADS_DEVELOPER_TOKEN ?? "", ...(login ? { "login-customer-id": login } : {}) });
+/** Google retired developer tokens on 9 September 2026: access now belongs to the Google Cloud project, and the header is ignored. It is sent only if still set. */
+const headers = (t: string, login?: string) => ({ Authorization: `Bearer ${t}`, ...(env().GOOGLE_ADS_DEVELOPER_TOKEN ? { "developer-token": env().GOOGLE_ADS_DEVELOPER_TOKEN! } : {}), ...(login ? { "login-customer-id": login } : {}) });
 const base = () => `${env().GOOGLE_ADS_URL}/${env().GOOGLE_ADS_API_VERSION}`;
 async function gaql(t: string, customer: string, query: string, login?: string): Promise<Row[]> {
   const r = await call<Row[]>(`${base()}/customers/${customer}/googleAds:searchStream`, { platform: "google", method: "POST", idempotent: true, headers: headers(t, login), body: { query }, parseError });

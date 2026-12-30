@@ -1,0 +1,46 @@
+import Link from "next/link";
+import { Trend } from "@/components/charts";
+import { Bars, Card, Delta, Empty, Note, PageHead, Rule } from "@/components/ui";
+import { budgetPlan } from "@/lib/engines/budget";
+import { isActive, isSales, loadContext } from "@/lib/engines/common";
+import { orderInsight } from "@/lib/engines/store";
+import { day, fmt, PLATFORM, PLATFORM_COLOR, type Fmt } from "@/lib/format";
+import { div } from "@/lib/metrics/formulas";
+import { dailySeries, funnelStages, orderChannels, productRows, type Kpis } from "@/lib/metrics/queries";
+import { todayIn } from "@/lib/metrics/range";
+import { pageContext, type SP } from "@/lib/page";
+export const metadata = { title: "Performance" };
+export default async function Performance({ searchParams }: { searchParams: SP }) {
+  const { brand, range: r, q, to } = await pageContext(searchParams), cur = brand.currency, { c, oi, op, days, ch, prods, plan } = await q(async (x) => { const c = await loadContext(x, brand, r); return { c, oi: await orderInsight(x, brand.id, r), op: await orderInsight(x, brand.id, { since: r.prevSince, until: r.prevUntil }), days: await dailySeries(x, brand.id, r), ch: await orderChannels(x, brand.id, r), prods: await productRows(x, brand.id, r), plan: await budgetPlan(x, c) }; }), k = c.kpi, p = c.prev;
+  if (k.spend == null && k.revenue == null) return <><PageHead title="Performance" /><Card><Empty title="No data yet" href="/integrations" cta="Connect or import data">Your numbers appear here after the first import.</Empty></Card></>;
+  type G = [string, (x: Kpis) => number | null, Fmt, string | null, { low?: boolean; flat?: boolean; now?: number | null; was?: number | null }?];
+  const plat = (id: string) => (x: Kpis) => x.platforms.find((y) => y.platform === id)?.roas ?? null, groups: [string, string, G[]][] = [
+    ["Sales", "From store orders and imported marketplace sales", [["Revenue", (x) => x.revenue, "money", "revenue"], ["Shopify net sales", (x) => x.shopify, "money", "revenue"], ["Gross sales", (x) => x.grossSales, "money", "revenue"], ["Orders", (x) => x.orders, "number", "orders"], ["Average order value", (x) => x.aov, "money", "aov"], ["Orders refunded", () => null, "pct", null, { low: true, now: oi.refundRate, was: op.refundRate }], ["Orders cancelled", () => null, "pct", null, { low: true, now: oi.cancelRate, was: op.cancelRate }]]],
+    ["Marketing", "Real sales against all spend", [["Ad spend", (x) => x.spend, "money", "spend", { flat: true }], ["Blended ROAS", (x) => x.blendedRoas, "x", "roas"], ["MER", (x) => x.mer, "x", "mer"], ["Marketing as % of revenue", (x) => div(x.marketing, x.revenue), "pct", "mer", { low: true }], ["Cost per order", (x) => x.cpa, "money", "cpa", { low: true }], ["Cost per new customer", (x) => x.cac, "money", "cac", { low: true }]]],
+    ["Customers and profit", "Profit needs a cost for 90% of sales", [["New customers", (x) => x.newCustomers, "number", "customers"], ["Returning customers", (x) => x.returningCustomers, "number", "customers"], ["Gross profit", (x) => x.grossProfit, "money", "gross-profit"], ["Profit after marketing", (x) => x.contributionProfit, "money", "contribution"], ["Break-even ROAS", (x) => x.profit.breakEvenRoas ?? null, "x", "contribution", { low: true, flat: true }]]],
+    ["Platform claims", "What each platform reports. Never added together", [["Meta ROAS", plat("meta"), "x", null], ["Google ROAS", plat("google"), "x", null], ["Blinkit ROAS", plat("blinkit"), "x", null]]]];
+  const A = "#1d63b8", B = "#e07020", D = "#129070", stages = funnelStages(c.funnel, c.prevFunnel).filter((s) => s.rate != null && s.name !== "Clicks"), camp = c.campaigns.filter((x) => x.spend > 0 && x.value != null).map((x) => ({ x, roas: x.value / x.spend })), total = prods.reduce((a, x) => a + x.sales, 0), top = prods.slice(0, 6), rest = total - top.reduce((a, x) => a + x.sales, 0), use = plan.recs.filter((x) => isActive(x.campaign.status) && x.budget);
+  const bigSpend = camp.filter(({ x }) => isSales(x)).sort((a, b) => b.x.spend - a.x.spend).slice(0, 8);
+  return <>
+    <PageHead title="Performance" sub={`${day(r.since)}${r.days > 1 ? ` to ${day(r.until)}` : ""}, compared with ${day(r.prevSince)}${r.days > 1 ? ` to ${day(r.prevUntil)}` : ""}.${r.until === todayIn(brand.timezone) ? " Today is still in progress." : ""}`} />
+    <div className="grid gap-4 lg:grid-cols-2">{groups.map(([t, sub, rows]) => <Card key={t} title={t} sub={sub} flush><table className="w-full"><tbody>{rows.map(([l, f, type, m, o]) => { const now = o && "now" in o ? o.now! : f(k), was = o && "was" in o ? o.was! : f(p); return <tr key={l} className="[&>td]:border-t"><td className="px-4 py-2">{m ? <Link className="link font-normal!" href={to(`/data/${m}`)}>{l}</Link> : l}</td><td className={now == null ? "px-2 py-2 text-right text-[13px] text-sub" : "px-2 py-2 text-right font-semibold"}>{fmt(now, type, cur)}</td><td className="w-32 px-4 py-2 text-right">{now != null && <Delta now={now} was={was} lowerIsBetter={o?.low} neutral={o?.flat} />}</td></tr>; })}</tbody></table></Card>)}</div>
+    {k.notes.length > 0 && <div className="mt-4 space-y-2">{k.notes.map((n) => <Note key={n} tone="none">{n}</Note>)}</div>}
+    <Rule title="Trends" />
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Trend title="Revenue and ad spend" data={days} type="money" cur={cur} series={[{ key: "revenue", name: "Revenue", color: A }, { key: "spend", name: "Ad spend", color: B }]} />
+      <Trend title="Blended ROAS" sub="Revenue divided by ad spend" data={days} type="x" target={brand.target_roas} targetLabel="Target" series={[{ key: "roas", name: "Blended ROAS", color: A }]} />
+      <Trend title="Orders" data={days} type="number" kind="bar" series={[{ key: "orders", name: "Orders", color: A }]} />
+      <Trend title="Cost per new customer" data={k.cac == null ? [] : days} type="money" cur={cur} series={[{ key: "cac", name: "Cost per new customer", color: A }]} />
+      <Trend title="New and returning customer revenue" data={days} type="money" cur={cur} kind="bar" series={[{ key: "new_revenue", name: "New customers", color: A }, { key: "returning_revenue", name: "Returning customers", color: B }]} />
+      <Trend title="Ad spend by platform" data={days} type="money" cur={cur} kind="bar" series={["meta", "google", "blinkit"].filter((x) => days.some((d) => d[x])).map((x) => ({ key: x, name: PLATFORM[x], color: PLATFORM_COLOR[x] }))} />
+    </div>
+    <Rule title="Where it comes from" />
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card title="Orders by channel" sub="Last click recorded by the store">{ch.length ? <Bars type="money" cur={cur} rows={ch.map((x) => ({ label: x.channel === "Untracked" ? "Untracked (no source recorded)" : x.channel, value: x.revenue, note: `${x.orders} orders`, color: x.channel === "Untracked" ? "#9aa19a" : undefined }))} /> : <p className="py-6 text-sub">No store orders in this period.</p>}</Card>
+      <Card title="Sales by product" sub="Net sales in the store" action={<Link className="link text-[13px]" href={to("/products")}>All products</Link>}>{top.length ? <Bars type="money" cur={cur} rows={[...top.map((x) => ({ label: x.title, value: x.sales, note: fmt(div(x.sales, total), "pct") })), ...(rest > 1 ? [{ label: "All other products", value: rest, note: fmt(rest / total, "pct"), color: "#9aa19a" }] : [])]} /> : <p className="py-6 text-sub">No product sales in this period.</p>}</Card>
+      <Card title="Campaign return" sub={`ROAS claimed by the platform, for the 8 largest sales campaigns${c.breakEven ? `. Break-even is ${fmt(c.breakEven, "x")}` : ""}`} action={<Link className="link text-[13px]" href={to("/campaigns")}>All campaigns</Link>}>{bigSpend.length ? <Bars type="x" rows={bigSpend.map(({ x, roas }) => ({ label: x.name, value: roas, note: `on ${fmt(x.spend, "money", cur)}`, color: c.breakEven && roas < c.breakEven ? "#c8372d" : D }))} /> : <p className="py-6 text-sub">No campaign with sales data.</p>}{c.breakEven && <p className="mt-3 flex gap-4 text-xs text-sub"><span><i className="mr-1.5 inline-block h-2 w-2" style={{ background: D }} />At or above break-even</span><span><i className="mr-1.5 inline-block h-2 w-2 bg-[#c8372d]" />Below break-even</span></p>}</Card>
+      <Card title="Funnel conversion" sub="Share that continues from the step before" action={<Link className="link text-[13px]" href={to("/funnel")}>Open funnel</Link>}>{stages.length ? <Bars type="pct" rows={stages.map((s) => ({ label: `${s.from} → ${s.name.toLowerCase()}`, value: s.rate!, note: s.prevRate != null ? `was ${fmt(s.prevRate, "pct")}` : undefined }))} /> : <p className="py-6 text-sub">Connect GA4 or an ad account to measure this.</p>}</Card>
+      <Card title="Budget used" sub="Average daily spend as a share of the daily budget" action={<Link className="link text-[13px]" href={to("/budget")}>Open planner</Link>} className="lg:col-span-2">{use.length ? <Bars type="pct" rows={use.map((x) => ({ label: x.campaign.name, value: x.dailySpend / x.budget!, note: `${fmt(x.dailySpend, "money", cur)} of ${fmt(x.budget, "money", cur)}` }))} /> : <p className="py-6 text-sub">No active campaign reports a daily budget.</p>}</Card>
+    </div>
+  </>;
+}

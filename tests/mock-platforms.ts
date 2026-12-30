@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 
 /** Minimal local stand-ins for the platform APIs. They record every write so tests can assert on exactly what would be sent. */
 export async function startMock() {
-  const log: { method: string; path: string; body: any }[] = [], state = { rateLimitOnce: false, metaAuthFail: false, failAdAt: 0, hangCampaign: false, googleReject: false, ads: 0, id: 1000, chat: 0 };
+  const log: { method: string; path: string; body: any }[] = [], state = { rateLimitOnce: false, metaAuthFail: false, failAdAt: 0, hangCampaign: false, googleReject: false, ads: 0, id: 1000, chat: 0, reply: null as unknown, topics: ["ORDERS_CREATE"] as string[] };
   const server = http.createServer(async (req, res) => {
     let raw = ""; for await (const c of req) raw += c;
     const u = new URL(req.url!, "http://x"), p = u.pathname, body = raw ? (req.headers["content-type"]?.includes("urlencoded") ? Object.fromEntries(new URLSearchParams(raw)) : JSON.parse(raw)) : null;
@@ -54,6 +54,8 @@ export async function startMock() {
       const q = body.query as string, $ = (n: number) => ({ shopMoney: { amount: n.toFixed(2) } }), page = { hasNextPage: false, endCursor: null };
       if (q.includes("orders(") && body.variables.n > 20) return send({ errors: [{ message: "cost too high", extensions: { code: "MAX_COST_EXCEEDED" } }] });
       if (q.includes("shop {")) return send({ data: { shop: { name: "Brand", currencyCode: "INR", ianaTimezone: "Asia/Kolkata", primaryDomain: { host: "brand.in" } } } });
+      if (q.includes("webhookSubscriptions(")) return send({ data: { webhookSubscriptions: { nodes: state.topics.map((topic) => ({ topic })) } } });
+      if (q.includes("webhookSubscriptionCreate(")) { state.topics.push(body.variables.topic); return send({ data: { webhookSubscriptionCreate: { webhookSubscription: { id: "1" }, userErrors: [] } } }); }
       if (q.includes("products(")) return send({ data: { products: { pageInfo: page, nodes: [{ id: "gid://shopify/Product/1", title: "Soap", handle: "soap", status: "ACTIVE", productType: "", variants: { nodes: [{ id: "gid://shopify/ProductVariant/11", sku: "S1", title: "Default Title", price: "118.00", inventoryQuantity: 9, inventoryItem: { tracked: true, unitCost: { amount: "30" } } }] } }] } } });
       if (q.includes("abandonedCheckouts(")) return send({ data: { abandonedCheckouts: { pageInfo: page, nodes: [] } } });
       const at = new Date(Date.now() - 2 * 864e5).toISOString();
@@ -69,7 +71,7 @@ export async function startMock() {
     if (p === "/claude/v1/messages") {
       const msg = (content: any[], stop_reason: string) => ({ id: "msg_1", type: "message", role: "assistant", model: body.model, content, stop_reason, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 20 } });
       if (body.stream) {
-        const good = { rationale: "r", concepts: [{ title: "T", hook: "H", visual: "V", script: "S", primary_text: "P", headline: "H", cta: "Shop", persona: "x", funnel_stage: "TOFU", why: "w" }] }, text = JSON.stringify(good);
+        const good = { rationale: "r", concepts: [{ title: "T", hook: "H", visual: "V", script: "S", primary_text: "P", headline: "H", cta: "Shop", persona: "x", funnel_stage: "TOFU", why: "w" }] }, text = JSON.stringify(state.reply ?? good);
         res.writeHead(200, { "Content-Type": "text/event-stream" }); const ev = (o: any) => res.write(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
         ev({ type: "message_start", message: { ...msg([], null as any) } }); ev({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }); ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }); ev({ type: "content_block_stop", index: 0 }); ev({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 50 } }); ev({ type: "message_stop" }); return res.end();
       }

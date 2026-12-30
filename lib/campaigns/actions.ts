@@ -1,7 +1,7 @@
 import { audit, withOrg, type Q, type Row } from "../db";
 import { AppError } from "../errors";
 import { sha256 } from "../crypto";
-import { ROLE_RANK, type Role } from "../roles";
+import { allows, type Role } from "../roles";
 import { credentials } from "../sync";
 import { metaApply, metaPublish } from "../connectors/meta";
 import { googleApply, googlePublish } from "../connectors/google";
@@ -13,7 +13,7 @@ export const ACTIVE_BUDGET = `select coalesce(sum(coalesce(c.daily_budget,(selec
 
 /** Checks run when a change is requested AND again right before it is sent. Returns the reason it is blocked, or null. */
 export async function guard(q: Q, brand: Row, campaign: Row, type: string, after: Row, automated: boolean): Promise<string | null> {
-  if (brand.mode === "read_only") return "This brand is in Read-only mode. An admin can change it in Settings.";
+  if (brand.mode === "read_only") return "This brand is in Analysis Only mode. Change it under Settings, Safety and approvals.";
   if (automated && (brand.mode !== "automation" || !brand.automation_enabled)) return "Automation is turned off.";
   if (!["meta", "google"].includes(campaign.platform)) return `${campaign.platform} campaigns cannot be changed from here.`;
   if (campaign.integration_method !== "oauth") return "This campaign came from a file. Connect the ad account to change it.";
@@ -49,7 +49,7 @@ export async function requestAction(q: Q, a: Actor, brandId: string, r: { campai
   return x;
 }
 function assertApprover(a: Actor, brand: Row, requestedBy: string | null) {
-  if (ROLE_RANK[a.role] < ROLE_RANK.manager) throw new AppError("Only managers, admins and owners can approve.", 403);
+  if (!allows(a.role, "approve")) throw new AppError("Your role cannot approve changes. Ask a Marketing Director or the owner.", 403);
   if (brand.require_second_approver && a.userId === requestedBy) throw new AppError("This brand needs a second person to approve.", 403);
 }
 export async function decideAction(orgId: string, a: Actor, id: string, approve: boolean, note?: string) {
@@ -106,7 +106,7 @@ export async function decideProposal(orgId: string, a: Actor, id: string, approv
     const p = await q.one("select * from campaign_proposals where id=$1 for update", [id]); if (!p) throw new AppError("Draft not found", 404);
     if (p.status !== "pending_approval") throw new AppError("Validate this campaign first.", 409);
     const brand = await loadBrand(q, p.brand_id);
-    if (approve) { assertApprover(a, brand, p.created_by); if (brand.mode === "read_only" && !a.isDemo) throw new AppError("This brand is in Read-only mode. An admin can change it in Settings.", 409); if (o.confirm !== p.name) throw new AppError("Type the campaign name exactly to confirm.", 422); }
+    if (approve) { assertApprover(a, brand, p.created_by); if (brand.mode === "read_only" && !a.isDemo) throw new AppError("This brand is in Analysis Only mode. Change it under Settings, Safety and approvals.", 409); if (o.confirm !== p.name) throw new AppError("Type the campaign name exactly to confirm.", 422); }
     await q("insert into approvals(org_id,proposal_id,decision,decided_by,spec_hash,note) values($1,$2,$3,$4,$5,$6)", [orgId, id, approve ? "approved" : "rejected", a.userId, hash(p.spec), o.note ?? null]);
     await q("update campaign_proposals set status=$2,updated_at=now() where id=$1", [id, approve ? "approved" : "rejected"]);
     await audit(q, { userId: a.userId, actor: a.name, action: approve ? "campaign.approved" : "campaign.rejected", type: "campaign_proposal", id, detail: { activate: o.activate, note: o.note } });

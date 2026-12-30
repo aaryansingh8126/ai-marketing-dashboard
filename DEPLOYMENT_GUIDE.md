@@ -1,4 +1,4 @@
-# Deployment
+# Deployment guide
 
 ## Docker on one server
 
@@ -48,9 +48,9 @@ Practise a restore before you depend on it.
 
 Both processes write JSON lines. Errors shown to users carry a reference that appears in the log. Watch `/api/health`, failed jobs in the worker log, and integrations in status `reauth_required`.
 
-## Change a plan
+## Plans and prices
 
-No payment provider is connected. Set the plan yourself (`starter`, `growth` or `scale`):
+No payment provider is connected. The server operator sets limits and prices under Settings, Plan (see [docs/OPERATIONS.md](docs/OPERATIONS.md)). To move an organization to `starter`, `growth`, `agency` or `enterprise`:
 
 ```bash
 docker compose exec postgres psql -U postgres -d amcc -c "update organizations set plan='growth' where name='Your organization'"
